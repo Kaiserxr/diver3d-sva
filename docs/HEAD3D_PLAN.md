@@ -1,0 +1,67 @@
+# 3D-head experiment: which transformer encoder is best?
+
+## Why
+
+Until now every model was
+
+    points -> DynamicVoxelVFE (VoxelNet PointNet, 128 ch) -> 3D encoder -> height collapse (10 -> 2,
+    folded into 128 BEV channels) -> BaseBEVBackbone (2D conv, ~4-5M params) -> CenterHead (2D)
+
+So the transformer was squeezed between two learned encoders: a point encoder in front and a 2D
+conv backbone (about 6x larger than the attention part) behind. A result could not say much about
+the transformer itself. The new pipeline is the one asked for:
+
+    points -> voxel means -> transformer encoder -> CenterPoint head on the 3D grid
+
+| part | before | now |
+|---|---|---|
+| point encoder | DynamicVoxelVFE (PointNet, 2 x 128) | VoxelMeanVFE: mean (x, y, z, intensity) per voxel, no parameters |
+| embedding | inside the VFE | one linear 4 -> width: the encoder's own first layer (DSVT: `EMBED_DIM: 128`) |
+| height | 10 -> 5 -> 2, folded into channels | kept: Z = 10 throughout (`KEEP_HEIGHT: True`) |
+| 2D backbone | BaseBEVBackbone | none |
+| head | CenterHead on 60 x 50 BEV | CenterHead3D on 120 x 100 x 10 voxels |
+| augmentation | none | none (added later, once the best encoder is known) |
+
+## CenterHead3D (overlay/pcdet/models/dense_heads/center_head_3d.py)
+
+CenterPoint with one more dimension. A 3D Gaussian (peak 1) is drawn around each diver's centre
+voxel; the head predicts that heatmap plus, at the centre voxel, the offset inside the voxel
+(x, y, z), log box size and yaw (cos, sin). Same focal loss + L1 loss and the same weights as the 2D
+head. Decoding keeps 3D local maxima, top 100 above score 0.3, then the same rotated NMS (0.1).
+Gaussian radius: x/y as CenterPoint (min 2 cells); z = the same radius in metres, at least 1 cell.
+Head: 3x3x3 conv to 64 channels, then per output 3x3x3 conv + BN + ReLU and a 3x3x3 output conv.
+
+## Encoders (overlay/tools/cfgs/diver3d_models/h3d_*.yaml, identical except BACKBONE_3D)
+
+| config | encoder | role |
+|---|---|---|
+| h3d_dsvt | DSVT, one stage (no pooling: pooling reduces height), 4 blocks, 128 ch | attention |
+| h3d_sst | SST windows, 8 layers, 128 ch | attention |
+| h3d_ptv3 | PTv3 U-Net (decoder returns every voxel), 128 ch out | attention |
+| h3d_ptv3_points | the same PTv3, every point a token (1 cm grid), max-pooled onto the head grid | attention, point tokens |
+| h3d_hybrid_rope / _cpe | sparse conv, then 2 global attention layers over all voxels | attention |
+| h3d_dense_na | dense 3x3x3 neighborhood attention MetaFormer | attention |
+| h3d_dense_hybrid | dense conv MetaFormer + global attention on the (1,4,4)-pooled grid | attention |
+| h3d_sparseconv | Run A sparse conv, no height reduction | control (no attention) |
+| h3d_dense_conv | MetaFormer, depthwise conv mixer (same skeleton as dense NA) | control |
+| h3d_dense_densea | Run A layers as dense convs | control |
+| h3d_dense_identity | MetaFormer, no mixer | floor |
+
+Voxel or point tokens depends on the transformer, so each runs as it was designed: DSVT, SST, the
+dense mixers and the hybrids need a grid (voxel tokens); PTv3 was built for point clouds, so it runs
+both ways and h3d_ptv3 vs h3d_ptv3_points measures voxel vs point tokens with everything else equal.
+Measured on 400 frames inside the crop: ~6,100 points vs ~1,600 voxels per frame (max 11,500 vs
+2,800). PTv3's attention is local (patches of 48 along space-filling curves), so cost grows linearly
+with the number of tokens, about 4x more here, not quadratically.
+
+Not included: FSHNet (its own sparse 2D head and conv backbone; not a plain transformer encoder) and
+PointPillars (pillars collapse height by construction, anchor head).
+
+## Running
+
+    bash scripts/setup_openpcdet.sh <data dir>     # once: links + registers the new modules
+    tmux new -s h3d
+    conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_h3d.sh
+
+Sanity check (memorise ~105 frames) for every encoder first; then seed 666, epochs 1-12 of the
+20-epoch schedule, tag runH. Results in logs/REPORT.md. Seeds 1234 / 2024 for the best few after.

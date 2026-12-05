@@ -10,7 +10,8 @@ encoder-decoder (U-Net) gives it multi-scale context and brings features back to
 
 Config keys (see dsvt_voxel / ptv3_voxel.yaml): ORDER, STRIDE, ENC_DEPTHS, ENC_CHANNELS,
 ENC_NUM_HEAD, ENC_PATCH_SIZE, DEC_DEPTHS, DEC_CHANNELS, DEC_NUM_HEAD, DEC_PATCH_SIZE,
-MLP_RATIO, DROP_PATH. FlashAttention is off (no Blackwell build needed); PTv3 then uses its
+MLP_RATIO, DROP_PATH. Works on points as well as voxels: with VoxelMeanVFE TOKEN_SIZE (1 cm) each
+point is a token (h3d_ptv3_points.yaml). FlashAttention is off (no Blackwell build needed); PTv3 then uses its
 plain-PyTorch attention path.
 """
 import torch
@@ -61,7 +62,8 @@ class PTv3Backbone(nn.Module):
         point = self.ptv3({
             'feat': feats[order],
             'grid_coord': grid_coord,
-            'coord': (grid_coord.float() + 0.5) * self.voxel_size + self.pc_min,   # voxel centres, metres
+            # cell centres in metres; point tokens (VoxelMeanVFE TOKEN_SIZE) sit on their own 1 cm grid
+            'coord': (grid_coord.float() + 0.5) * batch_dict.get('token_voxel_size', self.voxel_size) + self.pc_min,
             'batch': coords_sorted[:, 0],
         })
 

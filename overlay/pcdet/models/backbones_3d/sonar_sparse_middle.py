@@ -19,6 +19,9 @@ Config keys (all optional):
                             "Control-RF" config (experiment 2 in docs/HYBRID_PLAN.md): same place
                             as the hybrid's attention layers, larger receptive field, no attention.
                             Empty (default) = Run A exactly.
+    KEEP_HEIGHT: False      True for CenterHead3D (docs/HEAD3D_PLAN.md): the two height-reducing
+                            layers become SubM layers with the same kernels and stride 1, so the
+                            output stays Z=10 (same depth and width, no height collapse).
 """
 from functools import partial
 
@@ -48,12 +51,19 @@ class SonarSparseMiddle(nn.Module):
             layers += [post_act_block(cout, cout, 3, norm_fn=norm_fn, indice_key=key) for _ in range(n_subm - 1)]
             return spconv.SparseSequential(*layers)
 
+        self.keep_height = bool(model_cfg.get('KEEP_HEIGHT', False))
         self.block1 = subm_stack(input_channels, c1, 'subm1')
-        self.down1 = post_act_block(c1, c2, 3, norm_fn=norm_fn, stride=(2, 1, 1), padding=1,
-                                    indice_key='down1', conv_type='spconv')
-        self.block2 = subm_stack(c2, c2, 'subm2')
-        self.down2 = post_act_block(c2, c2, (3, 1, 1), norm_fn=norm_fn, stride=(2, 1, 1), padding=0,
-                                    indice_key='down2', conv_type='spconv')
+        if self.keep_height:
+            self.down1 = post_act_block(c1, c2, 3, norm_fn=norm_fn, indice_key='subm1')
+            self.block2 = subm_stack(c2, c2, 'subm1')
+            self.down2 = post_act_block(c2, c2, (3, 1, 1), norm_fn=norm_fn, padding=(1, 0, 0), indice_key='keep2')
+            z_after_2 = nz
+        else:
+            self.down1 = post_act_block(c1, c2, 3, norm_fn=norm_fn, stride=(2, 1, 1), padding=1,
+                                        indice_key='down1', conv_type='spconv')
+            self.block2 = subm_stack(c2, c2, 'subm2')
+            self.down2 = post_act_block(c2, c2, (3, 1, 1), norm_fn=norm_fn, stride=(2, 1, 1), padding=0,
+                                        indice_key='down2', conv_type='spconv')
 
         extra = model_cfg.get('EXTRA_KERNELS', [])
         self.extra = spconv.SparseSequential(*[

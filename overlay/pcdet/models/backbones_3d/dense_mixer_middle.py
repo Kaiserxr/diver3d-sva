@@ -42,6 +42,11 @@ Config keys: MIXER, DIM (64), DEPTHS ([2, 2]), MLP_RATIO (4), NHEAD (4), ATTN_LA
              COMPILE (False): torch.compile the middle stage on the GPU (fuses the 27-neighbour loop
              of 'na' and the norm / activation passes into fewer kernels). Same maths, only faster.
              If compiling fails, it falls back to the normal code and logs a warning.
+             KEEP_HEIGHT (False): True for CenterHead3D (docs/HEAD3D_PLAN.md). No height reduction:
+             the MetaFormer's two (3,1,1) stride-z2 convs become stride 1 (z padding 1), 'densea's
+             two stride-z2 convs become stride 1 likewise, so everything stays Z=10. The output is
+             written as spatial_features_3d (B, C, Z, Y, X) for VoxelToGrid3D instead of being folded
+             into BEV channels.
 """
 import itertools
 import math
@@ -218,17 +223,18 @@ def _lsa_layer(layer, x, pos, rows, slots, B, L, log_t):
 class DenseRunA(nn.Module):
     """Run A's layers as dense 3D convolutions (conv + BN + ReLU, as spconv's post_act_block)."""
 
-    def __init__(self, cin, c1, c2, n_subm):
+    def __init__(self, cin, c1, c2, n_subm, keep_height=False):
         super().__init__()
 
         def cbr(i, o, k, stride=1, pad=1):
             return nn.Sequential(nn.Conv3d(i, o, k, stride=stride, padding=pad, bias=False),
                                  nn.BatchNorm3d(o, eps=1e-3, momentum=0.01), nn.ReLU())
+        sz = 1 if keep_height else 2
         self.net = nn.Sequential(
             *[cbr(cin if i == 0 else c1, c1, 3) for i in range(n_subm)],
-            cbr(c1, c2, 3, stride=(2, 1, 1), pad=1),
+            cbr(c1, c2, 3, stride=(sz, 1, 1), pad=1),
             *[cbr(c2, c2, 3) for _ in range(n_subm)],
-            cbr(c2, c2, (3, 1, 1), stride=(2, 1, 1), pad=0))
+            cbr(c2, c2, (3, 1, 1), stride=(sz, 1, 1), pad=(1, 0, 0) if keep_height else 0))
 
     def forward(self, x):
         return self.net(x)
@@ -246,9 +252,11 @@ class DenseMixerMiddle(nn.Module):
         self.bf16 = bool(c.get('BF16', False))
         self.compile = bool(c.get('COMPILE', False))
         self._compiled = None
+        self.keep_height = bool(c.get('KEEP_HEIGHT', False))
+        sz, pz = (1, 1) if self.keep_height else (2, 0)
         if self.mixer == 'densea':
             c1, c2 = c.get('NUM_FILTERS', [64, 64])
-            self.net = DenseRunA(input_channels, c1, c2, c.get('NUM_SUBM', 2))
+            self.net = DenseRunA(input_channels, c1, c2, c.get('NUM_SUBM', 2), self.keep_height)
             dim = c2
         else:
             dim, depths = c.get('DIM', 64), c.get('DEPTHS', [2, 2])
@@ -256,14 +264,14 @@ class DenseMixerMiddle(nn.Module):
             block_mixer = 'conv' if self.mixer == 'hybrid' else self.mixer
             self.stem = nn.Conv3d(input_channels, dim, 1)
             self.stage1 = nn.ModuleList([MetaBlock(dim, block_mixer, mlp, nhead, lsa) for _ in range(depths[0])])
-            self.down1 = nn.Sequential(ChannelNorm(dim), nn.Conv3d(dim, dim, (3, 1, 1), stride=(2, 1, 1), padding=(1, 0, 0)))
+            self.down1 = nn.Sequential(ChannelNorm(dim), nn.Conv3d(dim, dim, (3, 1, 1), stride=(sz, 1, 1), padding=(1, 0, 0)))
             self.stage2 = nn.ModuleList([MetaBlock(dim, block_mixer, mlp, nhead, lsa) for _ in range(depths[1])])
             self.global_attn = (LowResGlobalAttention(dim, nhead, c.get('ATTN_LAYERS', 2), c.get('POOL', 4),
                                                       c.get('ROPE_BASE', 100.0), lsa)
                                 if self.mixer == 'hybrid' else None)
-            self.down2 = nn.Sequential(ChannelNorm(dim), nn.Conv3d(dim, dim, (3, 1, 1), stride=(2, 1, 1), padding=0))
+            self.down2 = nn.Sequential(ChannelNorm(dim), nn.Conv3d(dim, dim, (3, 1, 1), stride=(sz, 1, 1), padding=(pz, 0, 0)))
         nz = self.shape[0]
-        self.out_height = ((nz + 2 - 3) // 2 + 1 - 3) // 2 + 1     # 10 -> 5 -> 2
+        self.out_height = nz if self.keep_height else ((nz + 2 - 3) // 2 + 1 - 3) // 2 + 1   # 10 -> 5 -> 2
         self.num_point_features = dim
         self.num_bev_features = dim * self.out_height
 
@@ -273,6 +281,9 @@ class DenseMixerMiddle(nn.Module):
         with torch.autocast('cuda', dtype=torch.bfloat16, enabled=on):
             x = self._run_body(x)
         B, C, Z, Y, X = x.shape
+        if self.keep_height:                                       # 3D head: no folding (VoxelToGrid3D)
+            batch_dict['spatial_features_3d'] = x.float()
+            return batch_dict
         batch_dict['spatial_features'] = x.float().reshape(B, C * Z, Y, X)   # same folding as HeightCompression
         batch_dict['spatial_features_stride'] = 1
         return batch_dict
