@@ -76,10 +76,10 @@ for f in sorted(glob.glob(os.path.join(logs, f'*__ep*__thresh{thresh}.log'))):
         continue
     new = block(read([f]), ep)
     old = block(read(glob.glob(os.path.join(logs, f'{cfg}__{tag}__2*.log'))), ep)
-    rows.append((f'{tag} ep{ep}', old, new))
+    rows.append((f'{cfg} {tag} ep{ep}', old, new))
 
 print(f'\n=== score cut-off 0.3 (training-time) -> {thresh}   (val, every 4th frame)')
-print(f'{"":14}' + ''.join(f'{k:>22}' for k in KEYS))
+print(f'{"":38}' + ''.join(f'{k:>22}' for k in KEYS))
 for name, old, new in rows:
     cells = []
     for k in KEYS:
@@ -87,6 +87,6 @@ for name, old, new in rows:
         b = new.get(k) if new else None
         fmt = (lambda v: f'{v:.0f}') if k == 'TPs' else (lambda v: f'{v:.3f}')
         cells.append(f'{(fmt(a) if a is not None else "?"):>9} -> {(fmt(b) if b is not None else "?"):<9}')
-    print(f'{name:14}' + ''.join(f'{c:>22}' for c in cells))
+    print(f'{name:38}' + ''.join(f'{c:>22}' for c in cells))
 print('\nTPs = divers found at 3D IoU >= 0.35. "?" = not found in the logs (see the per-checkpoint log).')
 EOF
