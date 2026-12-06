@@ -65,3 +65,36 @@ PointPillars (pillars collapse height by construction, anchor head).
 
 Sanity check (memorise ~105 frames) for every encoder first; then seed 666, epochs 1-12 of the
 20-epoch schedule, tag runH. Results in logs/REPORT.md. Seeds 1234 / 2024 for the best few after.
+
+## Pretrained encoders (scripts/queue_pre.sh, tag runP)
+
+Question: does an encoder that already learned to read point clouds (from a big dataset) beat the
+same encoder trained from scratch on Diver3D? Each pretrained run has a from-scratch twin that is
+identical except for the starting weights. Only encoders with released weights can be tested; SST,
+the dense mixers, the hybrids and our sparse conv have none.
+
+| config | encoder (weights) | input | scratch twin |
+|---|---|---|---|
+| h3d_litept_pre | LitePT-S, 12.7M (nuScenes LiDAR segmentation, MIT) | 5 cm point tokens, xyz in m + intensity | h3d_litept |
+| h3d_sonata_pre | Sonata PTv3, ~108M (self-supervised, mostly indoor scans, CC-BY-NC) | 2 cm point tokens; xyz centred, intensity as colour, normals 0 | h3d_sonata |
+| h3d_dsvt_pre | DSVT, our h3d_dsvt shape (nuScenes DSVT-pillar detector) | same as h3d_dsvt | h3d_dsvt (runH) |
+| *_pre_lr2e-4 | as above, LR 2e-4 instead of 1e-3 | | |
+
+- LitePT (CVPR 2026): U-Net, sparse conv in stages 1-3, attention with PointROPE in stages 4-5 (the
+  multi-scale version of h3d_hybrid_rope). Its released nuScenes model takes exactly our numbers (xyz
+  in metres, intensity in [0, 1] = nuScenes strength / 255, 5 cm grid), so everything loads.
+  LitePT's Waymo detection checkpoint is not usable yet: its detection code is not released.
+- Sonata releases an encoder only (output at 1/16 resolution): each token gets all 5 stages
+  concatenated (1232 channels), then a new Linear + BN + GELU to 128 for the head.
+- DSVT: OpenPCDet's train.py --pretrained_model loads every tensor whose name and shape match: all
+  attention, FFN and norm layers. The nuScenes model uses 2D (pillar) position embeddings and ours
+  are 3D, so those, the input embedding and the head start from scratch.
+- One LR for the whole model (adam_onecycle has no per-layer LR). The papers fine-tune the
+  pretrained blocks about 10x slower than the new layers; the lr2e-4 runs approximate that.
+- The released weights are downloaded by scripts/get_pretrained.sh into pretrained/ (git-ignored).
+  Sonata's weights are CC-BY-NC: research use only.
+
+    bash scripts/setup_openpcdet.sh <data dir>     # once: links + registers LitePTBackbone, SonataBackbone
+    bash scripts/get_pretrained.sh                 # once
+    tmux new -s pre
+    conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_pre.sh
