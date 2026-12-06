@@ -78,12 +78,21 @@ the dense mixers, the hybrids and our sparse conv have none.
 | h3d_litept_pre | LitePT-S, 12.7M (nuScenes LiDAR segmentation, MIT) | 5 cm point tokens, xyz in m + intensity | h3d_litept |
 | h3d_sonata_pre | Sonata PTv3, ~108M (self-supervised, mostly indoor scans, CC-BY-NC) | 2 cm point tokens; xyz centred, intensity as colour, normals 0 | h3d_sonata |
 | h3d_dsvt_pre | DSVT, our h3d_dsvt shape (nuScenes DSVT-pillar detector) | same as h3d_dsvt | h3d_dsvt (runH) |
+| h3d_ptv3nus_pre | PTv3-base, 46M (Pointcept's nuScenes LiDAR segmentation model) | as LitePT | h3d_ptv3nus |
+| h3d_utonia_tiny_pre | Utonia-tiny, 9.3M (self-supervised on indoor + outdoor LiDAR + objects, CC-BY-NC) | 5 cm tokens; Utonia's outdoor recipe: xyz x 0.2, not centred, intensity as colour, normals 0 | h3d_utonia_tiny |
+| h3d_utonia_small_pre | Utonia-small, 37M (same) | same | none |
 | *_pre_lr2e-4 | as above, LR 2e-4 instead of 1e-3 | | |
 
 - LitePT (CVPR 2026): U-Net, sparse conv in stages 1-3, attention with PointROPE in stages 4-5 (the
   multi-scale version of h3d_hybrid_rope). Its released nuScenes model takes exactly our numbers (xyz
   in metres, intensity in [0, 1] = nuScenes strength / 255, 5 cm grid), so everything loads.
   LitePT's Waymo detection checkpoint is not usable yet: its detection code is not released.
+- PTv3-nuScenes: our PTv3 code is the same Pointcept version, so the released model loads into
+  PTv3Backbone (PRETRAINED) with the nuScenes architecture; same input as LitePT. Pointcept's README
+  warns some released PTv3 weights no longer match the current code; this one was checked tensor by
+  tensor against our code (names and shapes, read from the file's index without downloading it).
+- Utonia (Pointcept, 2026): Sonata's PTv3 plus 3D RoPE on the coordinates, trained on many kinds of
+  point clouds at once. Run through the Sonata wrapper (MODEL: utonia).
 - Sonata releases an encoder only (output at 1/16 resolution): each token gets all 5 stages
   concatenated (1232 channels), then a new Linear + BN + GELU to 128 for the head.
 - DSVT: OpenPCDet's train.py --pretrained_model loads every tensor whose name and shape match: all
@@ -98,3 +107,4 @@ the dense mixers, the hybrids and our sparse conv have none.
     bash scripts/get_pretrained.sh                 # once
     tmux new -s pre
     conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_pre.sh
+    bash scripts/queue_pre2.sh                     # afterwards: PTv3-nuScenes and Utonia

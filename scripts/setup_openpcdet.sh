@@ -69,6 +69,7 @@ link pcdet/models/backbones_3d/litept_backbone.py
 link pcdet/models/backbones_3d/litept
 link pcdet/models/backbones_3d/sonata_backbone.py
 link pcdet/models/backbones_3d/sonata
+link pcdet/models/backbones_3d/utonia
 link pcdet/models/fshnet
 link tools/cfgs/dataset_configs/diver3d_dataset.yaml
 link tools/cfgs/diver3d_models
@@ -127,7 +128,7 @@ register backbones_2d/map_to_bev/__init__.py dense_bev_passthrough:DenseBEVPasst
 register backbones_3d/vfe/__init__.py voxel_mean_vfe:VoxelMeanVFE
 register backbones_2d/map_to_bev/__init__.py voxel_to_grid_3d:VoxelToGrid3D
 register dense_heads/__init__.py center_head_3d:CenterHead3D
-# LitePT, Sonata (docs/HEAD3D_PLAN.md, pretrained encoders); imports its model only when built
+# LitePT, Sonata / Utonia (docs/HEAD3D_PLAN.md, pretrained encoders); imports its model only when built
 register backbones_3d/__init__.py litept_backbone:LitePTBackbone sonata_backbone:SonataBackbone
 # FSHNet port (overlay/pcdet/models/fshnet): ".fshnet.lazy" -> "from ..fshnet.lazy import". These
 # factories import FSHNet's code only when an FSHNet model is built, so it cannot break other models.

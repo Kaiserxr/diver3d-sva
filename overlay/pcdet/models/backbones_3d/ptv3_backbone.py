@@ -10,12 +10,19 @@ encoder-decoder (U-Net) gives it multi-scale context and brings features back to
 
 Config keys (see dsvt_voxel / ptv3_voxel.yaml): ORDER, STRIDE, ENC_DEPTHS, ENC_CHANNELS,
 ENC_NUM_HEAD, ENC_PATCH_SIZE, DEC_DEPTHS, DEC_CHANNELS, DEC_NUM_HEAD, DEC_PATCH_SIZE,
-MLP_RATIO, DROP_PATH. Works on points as well as voxels: with VoxelMeanVFE TOKEN_SIZE (1 cm) each
+MLP_RATIO, DROP_PATH, PRETRAINED (optional: a Pointcept PTv3 checkpoint, e.g. the released nuScenes
+semantic-segmentation model, path absolute or relative to the repo's pretrained/; the config must then
+match its architecture, see h3d_ptv3nus_pre.yaml; only 'module.backbone.*' is loaded). Works on points as well as voxels: with VoxelMeanVFE TOKEN_SIZE (1 cm) each
 point is a token (h3d_ptv3_points.yaml). FlashAttention is off (no Blackwell build needed); PTv3 then uses its
 plain-PyTorch attention path.
 """
+import logging
+import os
+
 import torch
 import torch.nn as nn
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), *(['..'] * 4)))
 
 
 class PTv3Backbone(nn.Module):
@@ -49,6 +56,24 @@ class PTv3Backbone(nn.Module):
             enc_mode=False,
         )
         self.num_point_features = c.DEC_CHANNELS[0]
+        if c.get('PRETRAINED', ''):
+            self.load_pretrained(c.PRETRAINED)
+
+    def load_pretrained(self, path):
+        if not (os.path.isabs(path) or os.path.exists(path)):
+            path = os.path.join(REPO, 'pretrained', path)
+        try:
+            ckpt = torch.load(path, map_location='cpu', weights_only=True)
+        except Exception:                                      # Pointcept saves a numpy scalar (best metric) too
+            ckpt = torch.load(path, map_location='cpu', weights_only=False)
+        prefix = 'module.backbone.'
+        sd = {k[len(prefix):]: v for k, v in ckpt.get('state_dict', ckpt).items() if k.startswith(prefix)}
+        assert sd, f'no {prefix}* keys in {path}'
+        missing, unexpected = self.ptv3.load_state_dict(sd, strict=False)
+        msg = f'PTv3: loaded {len(sd) - len(unexpected)} tensors from {path}; missing {missing}; unexpected {unexpected}'
+        logging.getLogger(__name__).info(msg)
+        print(msg)
+        assert not missing and not unexpected, 'pretrained PTv3 does not match this configuration'
 
     def forward(self, batch_dict):
         feats = batch_dict['voxel_features']
