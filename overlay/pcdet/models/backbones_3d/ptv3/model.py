@@ -4,6 +4,8 @@ pointcept/models/point_transformer_v3/point_transformer_v3m1_base.py
 
 Changes for diver3d-sva: imports point to the vendored files; timm's DropPath is inlined;
 the PDNorm (multi-dataset prompt) option and the Pointcept model registry are removed.
+Without flash-attn, attention runs through torch's fused scaled_dot_product_attention (USE_SDPA)
+instead of an explicit score matrix: same result (checked to 1e-7), far less memory.
 The model itself is unchanged.
 
 Author: Xiaoyang Wu (xiaoyang.wu.cs@gmail.com)
@@ -18,6 +20,9 @@ import torch.nn as nn
 import torch_scatter
 
 from ....utils.spconv_utils import spconv
+
+# diver3d-sva: fused attention without flash-attn (False = the original explicit form)
+USE_SDPA = hasattr(torch.nn.functional, "scaled_dot_product_attention")
 
 try:
     import flash_attn
@@ -214,14 +219,25 @@ class SerializedAttention(PointModule):
             if self.upcast_attention:
                 q = q.float()
                 k = k.float()
-            attn = (q * self.scale) @ k.transpose(-2, -1)  # (N', H, K, K)
-            if self.enable_rpe:
-                attn = attn + self.rpe(self.get_rel_pos(point, order))
-            if self.upcast_softmax:
-                attn = attn.float()
-            attn = self.softmax(attn)
-            attn = self.attn_drop(attn).to(qkv.dtype)
-            feat = (attn @ v).transpose(1, 2).reshape(-1, C)
+            if not self.enable_rpe and USE_SDPA:
+                # diver3d-sva: same attention through torch's fused kernel, which never stores the
+                # (patches, heads, K, K) score matrix (the explicit form below ran out of memory for
+                # 1024-point patches on a 16 GB GPU). Softmax is computed in fp32 inside the kernel.
+                feat = torch.nn.functional.scaled_dot_product_attention(
+                    q, k, v.to(q.dtype),
+                    dropout_p=self.attn_drop.p if self.training else 0.0,
+                    scale=self.scale,
+                )
+                feat = feat.to(qkv.dtype).transpose(1, 2).reshape(-1, C)
+            else:
+                attn = (q * self.scale) @ k.transpose(-2, -1)  # (N', H, K, K)
+                if self.enable_rpe:
+                    attn = attn + self.rpe(self.get_rel_pos(point, order))
+                if self.upcast_softmax:
+                    attn = attn.float()
+                attn = self.softmax(attn)
+                attn = self.attn_drop(attn).to(qkv.dtype)
+                feat = (attn @ v).transpose(1, 2).reshape(-1, C)
         else:
             if self.flash_dtype is None:
                 self.flash_dtype = (

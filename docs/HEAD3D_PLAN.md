@@ -108,3 +108,18 @@ the dense mixers, the hybrids and our sparse conv have none.
     tmux new -s pre
     conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_pre.sh
     bash scripts/queue_pre2.sh                     # afterwards: PTv3-nuScenes and Utonia
+
+### First results (part 1, seed 666, epochs 6-12)
+
+| config | AP3D@0.35 |
+|---|---|
+| h3d_litept_pre_lr2e-4 | **0.402** (best h3d model; also above the 2D-head baselines A 0.315 and Dense Run A 0.349) |
+| h3d_litept_pre (LR 1e-3) | 0.289 |
+| h3d_litept (scratch, LR 1e-3) | 0.262 |
+| h3d_dsvt_pre (LR 1e-3) | 0.109 (scratch h3d_dsvt: 0.140) |
+
+LR changed together with the weights, so part 2 (scripts/queue_pre2.sh) runs every pretrained encoder
+at LR 2e-4 next to the same network from scratch at LR 2e-4, plus h3d_litept_lr2e-4 as the control.
+Sonata ran out of memory on the 16 GB GPU in part 1: without flash-attn, PTv3/Sonata built the full
+score matrix of every 1024-point patch. Both now use torch's fused scaled_dot_product_attention
+(same result to 1e-7, checked on CPU), and Sonata reruns in part 2.
