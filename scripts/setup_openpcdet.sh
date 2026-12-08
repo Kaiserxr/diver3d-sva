@@ -65,6 +65,7 @@ link pcdet/models/backbones_2d/map_to_bev/dense_bev_passthrough.py
 link pcdet/models/backbones_3d/vfe/voxel_mean_vfe.py
 link pcdet/models/backbones_2d/map_to_bev/voxel_to_grid_3d.py
 link pcdet/models/dense_heads/center_head_3d.py
+link tools/train_utils/ckpt_slim.py
 link pcdet/models/backbones_3d/litept_backbone.py
 link pcdet/models/backbones_3d/litept
 link pcdet/models/backbones_3d/sonata_backbone.py
@@ -192,6 +193,24 @@ if 'PCDET_STOP_EPOCH' not in s:
     open(p, 'w', encoding='utf-8').write(s)
 EOF
 echo "[3e]  train.py stops early if \$PCDET_STOP_EPOCH is set (same LR schedule)"
+
+# 3f. smaller checkpoints: after each epoch is saved, the previous checkpoint loses its optimizer state
+#     (only resuming needs it, and resuming uses the newest). See overlay/tools/train_utils/ckpt_slim.py.
+#     PCDET_SLIM_CKPTS=0 turns it off.
+python3 - "$PCDET/tools/train_utils/train_utils.py" <<'EOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+if 'slim_previous' not in s:
+    old = "        torch.save(state, filename, _use_new_zipfile_serialization=False)\n    else:\n        torch.save(state, filename)\n"
+    if s.count(old) != 1:
+        sys.exit('could not patch checkpoint slimming: OpenPCDet train_utils.py changed shape')
+    s = s.replace(old, old + "\n    from .ckpt_slim import slim_previous   # diver3d-sva: drop the optimizer from the previous checkpoint\n"
+                             "    if 'checkpoint_epoch_' in os.path.basename(filename):\n"
+                             "        slim_previous(filename)\n")
+    open(p, 'w', encoding='utf-8').write(s)
+EOF
+echo "[3f]  older checkpoints keep only the weights (optimizer state only in the newest)"
 
 # 4. numpy >= 1.24 compatibility (np.int32 / np.float32 are untouched)
 # (on a rerun nothing matches any more; grep then exits 1, which must not stop the script)
