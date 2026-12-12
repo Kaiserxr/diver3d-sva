@@ -1,0 +1,112 @@
+# 3D-head pipeline (docs/HEAD3D_PLAN.md): points -> 5 cm point tokens -> Utonia PTv3 -> CenterHead3D.
+# As h3d_utonia_small_pre with LR 2e-4 (the LR at which pretrained LitePT did best).
+# All h3d_*.yaml files are identical except BACKBONE_3D (and VFE / NUM_FEATURES / LR to match it).
+
+CLASS_NAMES: ['Diver']
+
+DATA_CONFIG:
+    _BASE_CONFIG_: cfgs/dataset_configs/diver3d_dataset.yaml
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': False
+          }
+
+        # voxels are built on the GPU by VoxelMeanVFE; this only sets the grid:
+        # 0.1 x 0.1 x 0.5 m over [0,12] x [-5,5] x [-2.5,2.5] m -> 120 x 100 x 10
+        - NAME: transform_points_to_voxels_placeholder
+          VOXEL_SIZE: [0.1, 0.1, 0.5]
+
+MODEL:
+    NAME: CenterPoint
+
+    VFE:
+        NAME: VoxelMeanVFE             # token = mean (x, y, z, intensity) of the points in a 5 cm cell; no point encoder
+        NORMALIZE_XYZ: False           # x, y, z in metres, intensity in [0, 1]: Utonia's input is built from these
+        EMBED_DIM: 0                   # Utonia starts with its own embedding layer
+        TOKEN_SIZE: [0.05, 0.05, 0.05] # Utonia's outdoor recipe: 1 cm grid on coords x 0.2 = 5 cm; head grid unchanged
+
+    # ---- encoder: the ONLY part that differs between h3d_*.yaml ----
+    BACKBONE_3D:
+        NAME: SonataBackbone           # Pointcept self-supervised PTv3 encoders; all 5 stages concatenated per token
+        MODEL: utonia                  # Utonia (2026): Sonata's PTv3 + 3D RoPE, pretrained on indoor + outdoor LiDAR + objects
+        PRETRAINED: utonia/utonia_small.pth  # architecture is read from here even when the weights are not loaded
+        LOAD_WEIGHTS: True
+        COORD_SCALE: 0.2               # Utonia's recipe for outdoor LiDAR: coords x 0.2, sensor stays at the origin
+        CENTER_SHIFT: False
+        COLOR: intensity               # no colour in sonar: intensity as grey (normals are 0)
+        OUT_CHANNELS: 128              # new Linear + BN + GELU: hypercolumn channels -> 128 for the head
+    # ---- end of encoder ----
+
+    MAP_TO_BEV:
+        NAME: VoxelToGrid3D            # puts each voxel's feature at its (z, y, x) cell: (B, C, 10, 100, 120); no parameters
+        NUM_FEATURES: 128
+
+    DENSE_HEAD:
+        NAME: CenterHead3D             # CenterPoint on the 3D grid: 3D heatmap + offset (x, y, z), log size, yaw
+        CLASS_AGNOSTIC: False
+
+        SHARED_CONV_CHANNEL: 64
+        USE_BIAS_BEFORE_NORM: True
+        NUM_HM_CONV: 2
+        SEPARATE_HEAD_CFG:
+            HEAD_ORDER: ['center', 'dim', 'rot']
+            HEAD_DICT: {
+                'center': {'out_channels': 3, 'num_conv': 2},   # offset inside the voxel, x / y / z
+                'dim': {'out_channels': 3, 'num_conv': 2},      # log (dx, dy, dz)
+                'rot': {'out_channels': 2, 'num_conv': 2},      # yaw as (cos, sin)
+            }
+
+        TARGET_ASSIGNER_CONFIG:
+            FEATURE_MAP_STRIDE: 1      # full grid: 0.1 m x 0.1 m x 0.5 m cells
+            NUM_MAX_OBJS: 100
+            GAUSSIAN_OVERLAP: 0.7      # as the 2D head
+            MIN_RADIUS: 2              # x / y, in cells
+            MIN_RADIUS_Z: 1            # z, in cells (0.5 m each)
+
+        LOSS_CONFIG:
+            LOSS_WEIGHTS: {
+                'cls_weight': 1.0,
+                'loc_weight': 1.0,
+                'code_weights': [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+            }
+
+        POST_PROCESSING:               # as before: <= 100 peaks, score >= 0.30, rotated BEV NMS at 0.10
+            SCORE_THRESH: 0.3
+            POST_CENTER_LIMIT_RANGE: [-1.0, -6.0, -3.5, 13.0, 6.0, 3.5]
+            MAX_OBJ_PER_SAMPLE: 100
+            NMS_CONFIG:
+                NMS_TYPE: nms_gpu
+                NMS_THRESH: 0.1
+                NMS_PRE_MAXSIZE: 4096
+                NMS_POST_MAXSIZE: 100
+
+    POST_PROCESSING:
+        RECALL_THRESH_LIST: [0.3, 0.5, 0.7]
+        EVAL_METRIC: diver3d
+
+
+OPTIMIZATION:
+    BATCH_SIZE_PER_GPU: 4
+    NUM_EPOCHS: 20
+
+    OPTIMIZER: adam_onecycle
+    LR: 0.0002
+    WEIGHT_DECAY: 0.01
+    MOMENTUM: 0.9
+
+    MOMS: [0.95, 0.85]
+    PCT_START: 0.4
+    DIV_FACTOR: 10
+    DECAY_STEP_LIST: [35, 45]
+    LR_DECAY: 0.1
+    LR_CLIP: 0.0000001
+
+    LR_WARMUP: False
+    WARMUP_EPOCH: 1
+
+    GRAD_NORM_CLIP: 35

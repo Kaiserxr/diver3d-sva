@@ -1,18 +1,44 @@
 # diver3d-sva
 
-Sparse voxel attention backbones for **diver detection from 3D sonar**, evaluated
+Transformer encoders for **diver detection from 3D sonar**, evaluated
 on the [Diver3D](#data) dataset and built on
 [OpenPCDet](https://github.com/open-mmlab/OpenPCDet).
 
-The goal is a controlled comparison: keep the voxelizer, BEV encoder and detection
-head fixed, and swap only the 3D middle stage — a sparse 3D convolution
-backbone versus a sparse voxel attention backbone, starting with
-[DSVT-V](https://arxiv.org/abs/2301.06051).
+The goal is a controlled comparison: keep the input and the detection head fixed, swap only the
+3D encoder, and find out which encoder works best and whether pretraining helps. The current pipeline is
 
-> **Status: work in progress.** In place: the Diver3D dataset loader for OpenPCDet,
-> scoring with the official Diver3D evaluator, a PointPillars baseline, a zero-shot
-> evaluation script, and configs comparing a sparse-conv middle stage with DSVT-V, PTv3 and SST
-> ([plan](docs/DSVT_PLAN.md)). None of the new configs has been trained yet.
+    sonar points -> 3D encoder (transformer) -> CenterPoint head on a 3D grid
+
+with no bird's-eye-view (BEV) backbone ([plan and details](docs/HEAD3D_PLAN.md)).
+
+## Status (December 2026)
+
+Work in progress. The best model so far is PTv3 pretrained on nuScenes LiDAR segmentation and
+fine-tuned on Diver3D: **AP3D@0.35 = 0.450**.
+
+Encoders with released pretrained weights, against the same network trained from scratch (LR 2e-4):
+
+| Encoder | Pretrained on | Parameters | Pretrained | From scratch |
+|---|---|---|---|---|
+| PTv3 | nuScenes LiDAR segmentation | 46M | **0.450** | 0.369 |
+| Sonata | self-supervised, mostly indoor scans | 108M | 0.412 | 0.311 |
+| Utonia-tiny | self-supervised, indoor + outdoor + objects | 9.3M | 0.411 | 0.305 |
+| LitePT-S | nuScenes LiDAR segmentation | 12.7M | 0.402 | 0.341 |
+
+For reference, the best earlier model with a BEV backbone and 2D head (dense 3D convolution, "Dense Run A")
+reaches 0.349, averaged over 3 seeds.
+
+How to read these numbers:
+
+- AP3D@0.35 on the validation split (every 4th frame), averaged over epochs 6-12. Training stops at
+  epoch 12 of a 20-epoch schedule. These are not test-set results.
+- The table is **one seed (666) per run**, so small gaps, including the order of the pretrained
+  encoders, are not settled.
+- DSVT's nuScenes weights did not help (0.111 pretrained, 0.140 from scratch at LR 1e-3).
+
+Next (`scripts/queue_confirm.sh`): two more seeds for PTv3 and Utonia-tiny, a first run of Utonia-small,
+and three older encoders again at LR 2e-4, since they were only trained at 1e-3. After that: data
+augmentation and a full-rotation head.
 
 ## What is in this repo
 
@@ -22,14 +48,23 @@ are fetched separately.
 ```
 overlay/                     files linked into OpenPCDet at the same paths
   pcdet/datasets/diver3d/    Diver3DDataset: loads frames, scores with the official evaluator
-  pcdet/models/backbones_3d/sonar_sparse_middle.py   SonarSparseMiddle: sparse conv middle stage (Run A)
-  pcdet/models/backbones_3d/ptv3_backbone.py, ptv3/  PTv3 adapter + vendored Pointcept PTv3 (Run C, MIT)
-  pcdet/models/backbones_3d/sst_backbone.py          SST-style window attention (Run D)
-  pcdet/models/backbones_2d/map_to_bev/voxel_column_max.py   per-voxel features -> BEV (Runs C, D)
+  pcdet/models/backbones_3d/ the encoders
+    ptv3_backbone.py, ptv3/                    PTv3 (vendored Pointcept code)
+    litept_backbone.py, litept/                LitePT (vendored)
+    sonata_backbone.py, sonata/, utonia/       Sonata and Utonia (vendored)
+    sst_backbone.py                            SST-style window attention
+    sonar_sparse_middle.py                     sparse convolution
+    sonar_hybrid_middle.py                     sparse convolution, then global attention
+    dense_mixer_middle.py                      dense MetaFormer variants
+  pcdet/models/dense_heads/center_head_3d.py   CenterHead3D: CenterPoint on a 3D grid
   tools/cfgs/dataset_configs/diver3d_dataset.yaml   crop, voxel size, splits
   tools/cfgs/diver3d_models/ one config per model
+docs/                        experiment plans and results
 zeroshot/                    run pretrained LiDAR checkpoints on Diver3D, with results
 scripts/setup_openpcdet.sh   installs OpenPCDet, links overlay/, links the data
+scripts/get_pretrained.sh    downloads the pretrained encoder weights (not stored in this repo)
+scripts/queue_*.sh           the experiment queues
+scripts/report.py            collects all scores into logs/REPORT.md
 ```
 
 ## Data
@@ -89,14 +124,21 @@ Configs in `overlay/tools/cfgs/diver3d_models/`:
 
 | Config | What |
 |---|---|
+| `h3d_*` | current pipeline: encoder + `CenterHead3D`, no BEV backbone ([docs/HEAD3D_PLAN.md](docs/HEAD3D_PLAN.md)) |
+| `h3d_*_pre` | the same, starting from pretrained encoder weights (run `scripts/get_pretrained.sh` first) |
+| `*_lr2e-4` | the same at LR 2e-4 instead of 1e-3 |
 | `pointpillar` | PointPillars baseline (yaw-only anchors) |
-| `centerpoint_sparseconv` | Run A: sparse 3D conv middle stage (`SonarSparseMiddle`) + CenterHead |
-| `dsvt_voxel` | Run B: DSVT-V sparse voxel attention middle stage + the same CenterHead |
-| `ptv3_voxel` | Run C: Point Transformer V3 (official Pointcept code, vendored) + the same CenterHead |
-| `sst_voxel` | Run D: SST-style single-stride window attention (re-implementation) + the same CenterHead |
+| `centerpoint_sparseconv` | Run A: sparse 3D conv middle stage + BEV backbone + 2D CenterHead |
+| `dsvt_voxel`, `ptv3_voxel`, `sst_voxel` | Runs B-D: Run A with the middle stage swapped ([docs/DSVT_PLAN.md](docs/DSVT_PLAN.md)) |
+| `hybrid_*`, `dense_*` | later middle stages in the Run A pipeline ([hybrid](docs/HYBRID_PLAN.md), [dense](docs/DENSE_PLAN.md)) |
 | `*_overfit` | sanity checks: train and evaluate on the same 105 training frames |
 
-Runs A–D are identical except for the 3D middle stage; see [docs/DSVT_PLAN.md](docs/DSVT_PLAN.md).
+For example, to fine-tune the best model:
+
+```bash
+bash scripts/get_pretrained.sh ptv3
+PCDET_STOP_EPOCH=12 bash scripts/train.sh h3d_ptv3nus_pre_lr2e-4 my_run --num_epochs_to_eval 20
+```
 
 Evaluation writes predictions in the Diver3D submission format and scores them
 with the dataset's official `tools/diver3d_eval.py` (SDS, mAP3D, AP3D, AOE3D, …).
@@ -128,7 +170,10 @@ when they work.
 
 - [OpenPCDet](https://github.com/open-mmlab/OpenPCDet) (Apache-2.0), which provides the detectors, including DSVT.
 - [Pointcept](https://github.com/Pointcept/Pointcept) (MIT): Point Transformer V3, vendored in
-  `overlay/pcdet/models/backbones_3d/ptv3/` with its licence.
+  `overlay/pcdet/models/backbones_3d/ptv3/` with its licence, and its nuScenes weights.
+- LitePT (MIT), Sonata and Utonia (code Apache-2.0): vendored under
+  `overlay/pcdet/models/backbones_3d/` with their licences. The Sonata and Utonia **weights** are
+  CC-BY-NC: non-commercial use only.
 - SST ([Fan et al., CVPR 2022](https://arxiv.org/abs/2112.06375)): `sst_backbone.py` re-implements its
   core mechanism; differences are listed at the top of that file.
 - Diver3D, derived from [uScenes](https://github.com/era-research-lab/uScenes).

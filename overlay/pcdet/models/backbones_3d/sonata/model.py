@@ -4,7 +4,9 @@ Sonata (Wu et al., CVPR 2025) PTv3 encoder, vendored from github.com/facebookres
 file sonata/model.py. Changes for diver3d-sva, none to the maths, so the released weights load:
 spconv from OpenPCDet's spconv_utils; no huggingface_hub (weights come from
 scripts/get_pretrained.sh; the load() helper is dropped); timm optional; serialization is the
-identical copy in ../ptv3/serialization. Run with enable_flash=False (plain PyTorch attention).
+identical copy in ../ptv3/serialization. Run with enable_flash=False: attention then goes through
+torch's fused scaled_dot_product_attention (USE_SDPA), same result as the explicit form (checked to
+1e-7) without storing the score matrix, which ran out of memory on a 16 GB GPU.
 
 Point Transformer - V3 Mode2 - Sonata
 Pointcept detached version
@@ -47,6 +49,9 @@ except ImportError:
     flash_attn = None
 
 from .structure import Point
+
+# diver3d-sva: fused attention without flash-attn (False = the original explicit form)
+USE_SDPA = hasattr(torch.nn.functional, "scaled_dot_product_attention")
 from .module import PointSequential, PointModule
 from .utils import offset2bincount
 
@@ -237,14 +242,25 @@ class SerializedAttention(PointModule):
             if self.upcast_attention:
                 q = q.float()
                 k = k.float()
-            attn = (q * self.scale) @ k.transpose(-2, -1)  # (N', H, K, K)
-            if self.enable_rpe:
-                attn = attn + self.rpe(self.get_rel_pos(point, order))
-            if self.upcast_softmax:
-                attn = attn.float()
-            attn = self.softmax(attn)
-            attn = self.attn_drop(attn).to(qkv.dtype)
-            feat = (attn @ v).transpose(1, 2).reshape(-1, C)
+            if not self.enable_rpe and USE_SDPA:
+                # diver3d-sva: same attention through torch's fused kernel, which never stores the
+                # (patches, heads, K, K) score matrix (the explicit form below ran out of memory for
+                # 1024-point patches on a 16 GB GPU). Softmax is computed in fp32 inside the kernel.
+                feat = torch.nn.functional.scaled_dot_product_attention(
+                    q, k, v.to(q.dtype),
+                    dropout_p=self.attn_drop.p if self.training else 0.0,
+                    scale=self.scale,
+                )
+                feat = feat.to(qkv.dtype).transpose(1, 2).reshape(-1, C)
+            else:
+                attn = (q * self.scale) @ k.transpose(-2, -1)  # (N', H, K, K)
+                if self.enable_rpe:
+                    attn = attn + self.rpe(self.get_rel_pos(point, order))
+                if self.upcast_softmax:
+                    attn = attn.float()
+                attn = self.softmax(attn)
+                attn = self.attn_drop(attn).to(qkv.dtype)
+                feat = (attn @ v).transpose(1, 2).reshape(-1, C)
         else:
             feat = flash_attn.flash_attn_varlen_qkvpacked_func(
                 qkv.half().reshape(-1, 3, H, C // H),

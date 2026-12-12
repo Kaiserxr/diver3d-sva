@@ -20,7 +20,11 @@ get() {   # get <url> <file under pretrained/>
     if [ -s "$dst" ]; then echo "have $dst"; return; fi
     mkdir -p "$(dirname "$dst")"
     echo "downloading $dst"
-    curl -fL --retry 3 -o "$dst.part" "$1" && mv "$dst.part" "$dst"
+    # resumes a partial .part file; retries every error and drops stalled connections (slow lab link)
+    until curl -fL -C - --retry 20 --retry-all-errors --speed-time 60 --speed-limit 1000 -o "$dst.part" "$1"; do
+        echo "retrying in 30 s"; sleep 30
+    done
+    mv "$dst.part" "$dst"
 }
 
 if want litept; then
