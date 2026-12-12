@@ -123,3 +123,27 @@ at LR 2e-4 next to the same network from scratch at LR 2e-4, plus h3d_litept_lr2
 Sonata ran out of memory on the 16 GB GPU in part 1: without flash-attn, PTv3/Sonata built the full
 score matrix of every 1024-point patch. Both now use torch's fused scaled_dot_product_attention
 (same result to 1e-7, checked on CPU), and Sonata reruns in part 2.
+
+### Part 2 results (seed 666, epochs 6-12, LR 2e-4, AP3D@0.35)
+
+| encoder | pretrained | from scratch | gain |
+|---|---|---|---|
+| PTv3-nuScenes (46M) | **0.450** | 0.369 | +0.081 |
+| Sonata (108M) | 0.412 | 0.311 | +0.101 |
+| Utonia-tiny (9.3M) | 0.411 | 0.305 | +0.106 |
+| LitePT-S (12.7M) | 0.402 | 0.341 | +0.061 |
+| DSVT | 0.111 | 0.140 (LR 1e-3) | none |
+
+- Pretraining helped all four point-token encoders. One seed each, so the order among them is not settled.
+- LR matters by itself: LitePT from scratch went from 0.262 (LR 1e-3) to 0.341 (LR 2e-4). All runH
+  encoders were trained at 1e-3, so their ranking has to be redone.
+- Utonia-small failed the sanity check at LR 1e-3 (APBEV@0.35 0.11) and passes at 2e-4 (0.99).
+
+### Confirming the winner (scripts/queue_confirm.sh)
+
+Seeds 1234 and 2024 for PTv3-nuScenes (pretrained and scratch) and pretrained Utonia-tiny; the first
+real Utonia-small run; and h3d_ptv3, h3d_hybrid_rope, h3d_sparseconv at LR 2e-4 (seed 666).
+
+    bash scripts/setup_openpcdet.sh <data dir>     # once: links the new configs
+    tmux new -s confirm
+    conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_confirm.sh
