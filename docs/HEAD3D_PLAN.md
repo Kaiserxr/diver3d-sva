@@ -147,3 +147,33 @@ real Utonia-small run; and h3d_ptv3, h3d_hybrid_rope, h3d_sparseconv at LR 2e-4 
     bash scripts/setup_openpcdet.sh <data dir>     # once: links the new configs
     tmux new -s confirm
     conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_confirm.sh
+
+Results (AP3D@0.35, epochs 6-12, LR 2e-4):
+
+| config | 666 | 1234 | 2024 | mean ± std |
+|---|---|---|---|---|
+| h3d_ptv3nus_pre | 0.450 | 0.413 | 0.428 | 0.430 ± 0.018 |
+| h3d_ptv3nus (scratch) | 0.369 | 0.416 | 0.384 | 0.390 ± 0.024 |
+| h3d_utonia_tiny_pre | 0.411 | 0.406 | 0.439 | 0.418 ± 0.018 |
+| h3d_utonia_small_pre | 0.466 | | | |
+
+| scratch encoder, seed 666 | LR 1e-3 | LR 2e-4 |
+|---|---|---|
+| h3d_ptv3 | 0.236 | 0.235 |
+| h3d_hybrid_rope | 0.233 | 0.236 |
+| h3d_sparseconv | 0.177 | 0.120 |
+
+- PTv3's gain from pretraining is +0.04 on average, half of what seed 666 showed, zero on seed 1234, and
+  zero at AP3D@0.50 (0.062 vs 0.063). Likely real, not proven with three seeds.
+- The lower LR did not help these three voxel-token encoders (it helped LitePT), and their order stayed the
+  same, so the dense encoders (not tested at 2e-4) are not rerun for now.
+- h3d_ptv3 and h3d_ptv3nus from scratch are 0.235 and 0.390. They differ in token size (0.1 x 0.1 x 0.5 m
+  vs 5 cm), model size and input scaling together, so the cause is not separated yet.
+
+### Utonia, three seeds (scripts/queue_utonia.sh)
+
+Pretrained Utonia-small seeds 1234 / 2024, Utonia-small from scratch on all three seeds, and Utonia-tiny
+from scratch seeds 1234 / 2024.
+
+    tmux new -s utonia
+    conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_utonia.sh

@@ -13,32 +13,36 @@ with no bird's-eye-view (BEV) backbone ([plan and details](docs/HEAD3D_PLAN.md))
 
 ## Status (December 2026)
 
-Work in progress. The best model so far is PTv3 pretrained on nuScenes LiDAR segmentation and
-fine-tuned on Diver3D: **AP3D@0.35 = 0.450**.
+Work in progress. The best results come from pretrained encoders fine-tuned on Diver3D:
+**AP3D@0.35 of 0.42-0.43 over three seeds**, against 0.349 for the best earlier model with a BEV
+backbone and a 2D head (dense 3D convolution, "Dense Run A", also three seeds).
 
-Encoders with released pretrained weights, against the same network trained from scratch (LR 2e-4):
+Encoders with released pretrained weights, against the same network trained from scratch (LR 2e-4;
+mean ± standard deviation over the seeds):
 
 | Encoder | Pretrained on | Parameters | Pretrained | From scratch |
 |---|---|---|---|---|
-| PTv3 | nuScenes LiDAR segmentation | 46M | **0.450** | 0.369 |
-| Sonata | self-supervised, mostly indoor scans | 108M | 0.412 | 0.311 |
-| Utonia-tiny | self-supervised, indoor + outdoor + objects | 9.3M | 0.411 | 0.305 |
-| LitePT-S | nuScenes LiDAR segmentation | 12.7M | 0.402 | 0.341 |
-
-For reference, the best earlier model with a BEV backbone and 2D head (dense 3D convolution, "Dense Run A")
-reaches 0.349, averaged over 3 seeds.
+| PTv3 | nuScenes LiDAR segmentation | 46M | **0.430 ± 0.018** (3 seeds) | 0.390 ± 0.024 (3 seeds) |
+| Utonia-tiny | self-supervised, indoor + outdoor + objects | 9.3M | **0.418 ± 0.018** (3 seeds) | 0.305 (1 seed) |
+| Utonia-small | as Utonia-tiny | 37M | 0.466 (1 seed) | not run yet |
+| Sonata | self-supervised, mostly indoor scans | 108M | 0.412 (1 seed) | 0.311 (1 seed) |
+| LitePT-S | nuScenes LiDAR segmentation | 12.7M | 0.402 (1 seed) | 0.341 (1 seed) |
 
 How to read these numbers:
 
 - AP3D@0.35 on the validation split (every 4th frame), averaged over epochs 6-12. Training stops at
   epoch 12 of a 20-epoch schedule. These are not test-set results.
-- The table is **one seed (666) per run**, so small gaps, including the order of the pretrained
-  encoders, are not settled.
+- One-seed results can move by several hundredths: pretrained PTv3 ranged from 0.413 to 0.450. So
+  Utonia-small's 0.466 is promising but not confirmed.
+- PTv3 and Utonia-tiny are tied within the seed spread. Pretraining gained PTv3 +0.04 on average, but
+  nothing on one of the three seeds, and nothing at AP3D@0.50.
 - DSVT's nuScenes weights did not help (0.111 pretrained, 0.140 from scratch at LR 1e-3).
+- Without pretraining, the smaller encoders on 0.1 x 0.1 x 0.5 m voxels score 0.24 or less. Global
+  attention on top of sparse convolution helps there (0.236 against 0.120 at LR 2e-4, 0.233 against
+  0.177 at 1e-3, one seed each).
 
-Next (`scripts/queue_confirm.sh`): two more seeds for PTv3 and Utonia-tiny, a first run of Utonia-small,
-and three older encoders again at LR 2e-4, since they were only trained at 1e-3. After that: data
-augmentation and a full-rotation head.
+Next (`scripts/queue_utonia.sh`): Utonia-small and Utonia-tiny, pretrained and from scratch, on three
+seeds each. After that: data augmentation and a full-rotation head.
 
 ## What is in this repo
 
@@ -133,7 +137,7 @@ Configs in `overlay/tools/cfgs/diver3d_models/`:
 | `hybrid_*`, `dense_*` | later middle stages in the Run A pipeline ([hybrid](docs/HYBRID_PLAN.md), [dense](docs/DENSE_PLAN.md)) |
 | `*_overfit` | sanity checks: train and evaluate on the same 105 training frames |
 
-For example, to fine-tune the best model:
+For example, to fine-tune the pretrained PTv3:
 
 ```bash
 bash scripts/get_pretrained.sh ptv3
