@@ -93,4 +93,9 @@ fi
 if [[ "$STATUS" == 0 && "${PCDET_SLIM_CKPTS:-1}" == 1 ]]; then
     python "$REPO/overlay/tools/train_utils/ckpt_slim.py" --all --yes "$OUT" 2>&1 | tail -n 1 | tee -a "$LOG" || true
 fi
+# refresh logs/REPORT.md after every run, however the run was started (PCDET_REPORT=0 skips it)
+if [[ "${PCDET_REPORT:-1}" == 1 ]]; then
+    python "$REPO/scripts/report.py" > /dev/null 2>&1 && echo "logs/REPORT.md updated" | tee -a "$LOG" \
+        || echo "(report update failed: run  python scripts/report.py  by hand)" | tee -a "$LOG"
+fi
 exit "$STATUS"
