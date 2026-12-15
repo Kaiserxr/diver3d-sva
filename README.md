@@ -23,8 +23,8 @@ mean ± standard deviation over the seeds):
 | Encoder | Pretrained on | Parameters | Pretrained | From scratch |
 |---|---|---|---|---|
 | PTv3 | nuScenes LiDAR segmentation | 46M | **0.430 ± 0.018** (3 seeds) | 0.390 ± 0.024 (3 seeds) |
-| Utonia-tiny | self-supervised, indoor + outdoor + objects | 9.3M | **0.418 ± 0.018** (3 seeds) | 0.305 (1 seed) |
-| Utonia-small | as Utonia-tiny | 37M | 0.466 (1 seed) | not run yet |
+| Utonia-tiny | self-supervised, indoor + outdoor + objects | 9.3M | **0.418 ± 0.018** (3 seeds) | 0.308 ± 0.007 (3 seeds) |
+| Utonia-small | as Utonia-tiny | 37M | **0.434 ± 0.028** (3 seeds) | 0.328 ± 0.005 (3 seeds) |
 | Sonata | self-supervised, mostly indoor scans | 108M | 0.412 (1 seed) | 0.311 (1 seed) |
 | LitePT-S | nuScenes LiDAR segmentation | 12.7M | 0.402 (1 seed) | 0.341 (1 seed) |
 
@@ -32,17 +32,16 @@ How to read these numbers:
 
 - AP3D@0.35 on the validation split (every 4th frame), averaged over epochs 6-12. Training stops at
   epoch 12 of a 20-epoch schedule. These are not test-set results.
-- One-seed results can move by several hundredths: pretrained PTv3 ranged from 0.413 to 0.450. So
-  Utonia-small's 0.466 is promising but not confirmed.
-- PTv3 and Utonia-tiny are tied within the seed spread. Pretraining gained PTv3 +0.04 on average, but
-  nothing on one of the three seeds, and nothing at AP3D@0.50.
+- One-seed results can move by several hundredths (pretrained PTv3: 0.413 to 0.450).
+- The three pretrained models with 3 seeds are tied. Utonia's pretraining adds about +0.11 on every seed;
+  PTv3's adds +0.04 on average, nothing on one of the three seeds, and nothing at AP3D@0.50.
 - DSVT's nuScenes weights did not help (0.111 pretrained, 0.140 from scratch at LR 1e-3).
 - Without pretraining, the smaller encoders on 0.1 x 0.1 x 0.5 m voxels score 0.24 or less. Global
   attention on top of sparse convolution helps there (0.236 against 0.120 at LR 2e-4, 0.233 against
   0.177 at 1e-3, one seed each).
 
-Next (`scripts/queue_utonia.sh`): Utonia-small and Utonia-tiny, pretrained and from scratch, on three
-seeds each. After that: data augmentation and a full-rotation head.
+**All results, decisions and open plans: [docs/RESULTS.md](docs/RESULTS.md).** Next: more seeds for the
+remaining encoders, a pretrained CNN in this pipeline, then data augmentation and a full-rotation head.
 
 ## What is in this repo
 
