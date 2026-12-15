@@ -129,6 +129,10 @@ error ~62 deg with near-perfect centres: the expected cost of yaw-only boxes.
 8. AP3D@0.50 is low everywhere (best 0.072): box tightness is the main weakness.
 9. Hybrid RoPE is a small single-scale relative of LitePT (conv, then attention with RoPE); hybrid CPE of
    PTv3. Their pretrained "big versions" are LitePT and PTv3-nuScenes.
+10. Without pretraining, pipeline 2 is worse than pipeline 1 for every encoder (pipeline 1, 3 seeds vs
+    pipeline 2, 1 seed): Dense Run A layers 0.349 vs 0.195, sparse conv 0.315 vs 0.177, hybrid RoPE 0.310 vs
+    0.233, PTv3 0.290 vs 0.236, DSVT 0.289 vs 0.140, dense conv mixer 0.284 vs 0.219, SST 0.159 vs 0.099.
+    So the 3D-head pipeline wins only with pretraining; pipeline 1 has never been tried pretrained.
 
 ## Pretrained checkpoints found (search of 2026-12-14)
 
@@ -165,9 +169,9 @@ r2plus1d, PyTorchVideo X3D / I3D / SlowFast); judged not worth it (domain too fa
 
 ## Open plans
 
-1. Seeds for the report (the supervisor wants pipeline 1-style statistics for pipeline 2):
-   tier 1 (~31 h): LitePT pre / scratch seeds 1234, 2024; pipeline 2 sparse conv, hybrid RoPE, PTv3,
-   DSVT, SST from scratch at LR 1e-3, seeds 1234, 2024. Tier 2 (~100 h): dense encoders, Sonata.
+1. Next queue (~25 h, decided 2026-12-15): PTv3-nuScenes pretrained in pipeline 1 (3 seeds); LitePT
+   pretrained seeds 1234, 2024; MinkUNet34 pretrained (3 seeds) + 1 scratch control. Extra seeds for
+   encoders without weights (SST, DSVT, dense, sparse conv) are dropped: they cannot change a conclusion.
 2. Pretrained CNN in pipeline 2: MinkUNet34 (spconv, SemanticKITTI) pretrained vs scratch; then
    hybrid RoPE on top of the pretrained conv. Check the file's tensor shapes first.
 3. Pipeline 1 with pretrained weights (fair pipeline comparison): PTv3-nuScenes in the BEV pipeline;
