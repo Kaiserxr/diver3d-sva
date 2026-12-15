@@ -200,7 +200,8 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    no published outdoor results, PTv3-base size (~108M, ~10 h per run like Sonata), older than Utonia.
 2. Later pretrained options: CenterPoint-nuScenes encoder (needs a new upsampling decoder),
    BEVContrast / ALSO SR-UNet (MinkowskiEngine format, needs conversion), ScaLR / WaffleIron.
-2b. Empty frames: count false alarms on empty val frames from saved predictions (CPU); if many, add a
-   config switch to keep empty frames in training and test it on Utonia-tiny pretrained (seed 666).
+2b. Empty frames: measured (many false alarms on empty frames, see notes). Test ready: setup patch [3g]
+   adds DATA_CONFIG.KEEP_EMPTY_FRAMES; configs h3d_utonia_tiny_pre_lr2e-4_empty and
+   h3d_ptv3nus_pre_lr2e-4_empty, seed 666 (~3 h + ~4 h), to compare with 0.411 and 0.450 (same seed).
 3. Data augmentation on the best pretrained models, then a full-rotation head.
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
