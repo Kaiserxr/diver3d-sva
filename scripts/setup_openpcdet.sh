@@ -212,6 +212,23 @@ if 'slim_previous' not in s:
 EOF
 echo "[3f]  older checkpoints keep only the weights (optimizer state only in the newest)"
 
+# 3g. optional: keep training frames that have no diver. OpenPCDet replaces such a frame by a random
+#     other one, so the model never sees a whole frame where the answer is "nothing here" (~26% of
+#     Diver3D). DATA_CONFIG.KEEP_EMPTY_FRAMES: True keeps them; unset = unchanged behaviour.
+python3 - "$PCDET/pcdet/datasets/dataset.py" <<'EOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+if 'KEEP_EMPTY_FRAMES' not in s:
+    old = "        if self.training and len(data_dict['gt_boxes']) == 0:\n"
+    if s.count(old) != 1:
+        sys.exit('could not patch empty frames: OpenPCDet pcdet/datasets/dataset.py changed shape')
+    s = s.replace(old, "        if self.training and len(data_dict['gt_boxes']) == 0 \\\n"
+                       "                and not self.dataset_cfg.get('KEEP_EMPTY_FRAMES', False):\n")
+    open(p, 'w', encoding='utf-8').write(s)
+EOF
+echo "[3g]  empty training frames are kept if DATA_CONFIG.KEEP_EMPTY_FRAMES is True"
+
 # 4. numpy >= 1.24 compatibility (np.int32 / np.float32 are untouched)
 # (on a rerun nothing matches any more; grep then exits 1, which must not stop the script)
 { grep -rlE 'np\.(int|float)\b' "$PCDET/pcdet" --include='*.py' || true; } \
