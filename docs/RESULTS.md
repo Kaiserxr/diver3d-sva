@@ -157,6 +157,10 @@ r2plus1d, PyTorchVideo X3D / I3D / SlowFast); judged not worth it (domain too fa
 
 ## Decisions and engineering notes
 
+- Empty frames (~27% of Diver3D, no diver) are skipped in training by OpenPCDet (`dataset.py`: a
+  training frame with no gt box is replaced by a random other frame). True for every run so far, both
+  pipelines. Validation keeps them, so any detection there is a false alarm; precision is ~0.43-0.58 for
+  all models. Not yet measured how many false alarms fall on empty frames.
 - Pipeline 2 pretrained runs use LR 2e-4 (LitePT: 0.289 at 1e-3 vs 0.402 at 2e-4).
 - PTv3 and Sonata use torch's fused scaled_dot_product_attention (flag `USE_SDPA`), same result to 1e-7;
   without it Sonata ran out of memory on the 16 GB GPU.
@@ -180,5 +184,7 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    no published outdoor results, PTv3-base size (~108M, ~10 h per run like Sonata), older than Utonia.
 2. Later pretrained options: CenterPoint-nuScenes encoder (needs a new upsampling decoder),
    BEVContrast / ALSO SR-UNet (MinkowskiEngine format, needs conversion), ScaLR / WaffleIron.
+2b. Empty frames: count false alarms on empty val frames from saved predictions (CPU); if many, add a
+   config switch to keep empty frames in training and test it on Utonia-tiny pretrained (seed 666).
 3. Data augmentation on the best pretrained models, then a full-rotation head.
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
