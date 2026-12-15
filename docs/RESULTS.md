@@ -203,5 +203,15 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
 2b. Empty frames: measured (many false alarms on empty frames, see notes). Test ready: setup patch [3g]
    adds DATA_CONFIG.KEEP_EMPTY_FRAMES; configs h3d_utonia_tiny_pre_lr2e-4_empty and
    h3d_ptv3nus_pre_lr2e-4_empty, seed 666 (~3 h + ~4 h), to compare with 0.411 and 0.450 (same seed).
+2c. Protocol review (2026-12-15, outside review checked against the code). All runs share one protocol,
+   so rankings stand and nothing is retrained; these only lower absolute numbers:
+   - Stop at epoch 12 of a 20-epoch one-cycle (PCT_START 0.4): epochs 6-12 run at ~75-100% of peak LR,
+     no model gets the low-LR end. Test: Utonia-tiny pre seed 666 to epoch 20, with and without empty
+     frames (tags runQ_s666 / runP_s666). Report keeps 6-12; `report.py --epochs 16-20` for the end.
+   - Score cut-off 0.3 (SonarVoxNet protocol, also used for pipeline 1) lowers AP. Cheap check, no
+     training: `bash scripts/rescore_threshold.sh 0.1 12` on the kept epoch-12 checkpoints.
+   - Yaw-only ceiling measured: perfect yaw boxes score AP3D@0.35 0.94 / @0.50 0.66 (best model 0.43 / 0.07),
+     so the yaw-only target is not what limits us now. A tighter (max-IoU) yaw target can come later.
+   - Minor / unchecked: 0.5 m head cells in z; intensity fed in [0, 1] where Pointcept uses [-1, 1].
 3. Data augmentation on the best pretrained models, then a full-rotation head.
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
