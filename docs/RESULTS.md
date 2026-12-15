@@ -169,9 +169,13 @@ r2plus1d, PyTorchVideo X3D / I3D / SlowFast); judged not worth it (domain too fa
 
 ## Open plans
 
-1. Next queue (~25 h, proposed 2026-12-15, not yet approved): PTv3-nuScenes pretrained in pipeline 1 (3 seeds); LitePT
-   pretrained seeds 1234, 2024; MinkUNet34 pretrained (3 seeds) + 1 scratch control. Extra seeds for
-   encoders without weights (SST, DSVT, dense, sparse conv) are dropped: they cannot change a conclusion.
+Direction (student, 2026-12-15): pipeline 2 only, pretrained encoders only, no more from-scratch runs.
+Take the pipeline 1 models that did well and try their pretrained counterparts in pipeline 2:
+Dense / sparse Run A -> MinkUNet34 (SemanticKITTI); hybrid RoPE -> LitePT; hybrid CPE / PTv3 ->
+PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped.
+
+1. Proposed next, in order: MinkUNet34 pretrained (3 seeds); LitePT pretrained seeds 1234, 2024;
+   Concerto (check weights and size first).
 2. Pretrained CNN in pipeline 2: MinkUNet34 (spconv, SemanticKITTI) pretrained vs scratch; then
    hybrid RoPE on top of the pretrained conv. Check the file's tensor shapes first.
 3. Pipeline 1 with pretrained weights (fair pipeline comparison): PTv3-nuScenes in the BEV pipeline;
