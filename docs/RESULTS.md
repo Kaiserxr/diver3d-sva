@@ -174,8 +174,9 @@ Take the pipeline 1 models that did well and try their pretrained counterparts i
 Dense / sparse Run A -> MinkUNet34 (SemanticKITTI); hybrid RoPE -> LitePT; hybrid CPE / PTv3 ->
 PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped.
 
-1. Proposed next, in order: MinkUNet34 pretrained (3 seeds); LitePT pretrained seeds 1234, 2024;
-   Concerto (check weights and size first).
+1. Proposed next, in order: MinkUNet34 pretrained (3 seeds); LitePT pretrained seeds 1234, 2024.
+   Concerto later, one seed first: SOTA on indoor benchmarks (NeurIPS 2025, ScanNet 80.7 mIoU fine-tuned),
+   no published outdoor results, PTv3-base size (~108M, ~10 h per run like Sonata), older than Utonia.
 2. Later pretrained options: CenterPoint-nuScenes encoder (needs a new upsampling decoder),
    BEVContrast / ALSO SR-UNet (MinkowskiEngine format, needs conversion), ScaLR / WaffleIron.
 3. Data augmentation on the best pretrained models, then a full-rotation head.
