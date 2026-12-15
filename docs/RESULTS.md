@@ -1,0 +1,177 @@
+# Results log (all experiments)
+
+The single place where every result, decision and open plan is written down. Update it whenever a
+queue finishes. Raw per-run numbers come from `logs/REPORT.md` on the lab PC (written by
+`scripts/report.py`); this file copies them so they survive outside the lab machine.
+
+Common protocol unless noted: Diver3D validation split (every 4th frame), AP3D@0.35 averaged over
+epochs 6-12, training stopped at epoch 12 of a 20-epoch one-cycle schedule, batch 4, no augmentation,
+yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = difference to sparse Run A
+(0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
+sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
+
+Last updated: 2026-12-15.
+
+## Headline
+
+| Pipeline | Best model | AP3D@0.35 |
+|---|---|---|
+| 1: encoder -> BEV backbone -> 2D CenterHead | Dense Run A (dense conv, bf16) | 0.349 ± 0.013 (3 seeds) |
+| 2: encoder -> CenterHead3D, no BEV backbone | pretrained Utonia-small / PTv3-nuScenes / Utonia-tiny | 0.434 / 0.430 / 0.418 (3 seeds each, tied) |
+
+## Pipeline 1 (BEV pipeline), 3 seeds, LR 1e-3
+
+Source: the dense-attention report (PDF, `dense_attention_report.pdf`, kept by the student, not in the
+repo). Setup: OpenPCDet 233f849, DynamicVoxelVFE 128 ch, grid 120x100x10 (0.1 x 0.1 x 0.5 m),
+2-level BEV backbone (768 ch, 60x50), CenterHead yaw only. Sparse Run A reproduces the SonarVoxNet
+paper (Table III: 0.319).
+
+| model | AP3D@0.35 | vs A | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | h |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Dense Run A, bf16 + compile | **0.349 ± 0.013** | +0.034 | 0.055 ± 0.004 | 0.441 ± 0.009 | 0.123 | 0.378 | 0.386 | 0.289 | 0.530 | 0.467 | 0.7 |
+| Dense Run A, fp32 | 0.327 ± 0.025 | +0.012 | 0.054 ± 0.007 | 0.430 ± 0.014 | 0.108 | 0.367 | 0.391 | 0.255 | 0.498 | 0.479 | 2.2 |
+| Sparse Run A (baseline) | 0.315 ± 0.035 | | 0.047 ± 0.011 | 0.423 ± 0.018 | 0.107 | 0.343 | 0.379 | 0.246 | 0.484 | 0.467 | 0.5 |
+| Hybrid RoPE | 0.310 ± 0.027 | -0.005 | 0.042 ± 0.003 | 0.424 ± 0.013 | | | | | 0.498 | 0.424 | 2.5 |
+| Control-RF | 0.305 ± 0.007 | -0.010 | 0.043 ± 0.001 | 0.418 ± 0.006 | | | | | 0.477 | 0.445 | 0.6 |
+| Hybrid CPE | 0.298 ± 0.015 | -0.017 | 0.039 ± 0.004 | 0.416 ± 0.009 | | | | | 0.469 | 0.450 | 2.5 |
+| PTv3 (Run C) | 0.290 ± 0.023 | -0.025 | 0.040 ± 0.005 | 0.411 ± 0.011 | | | | | 0.465 | 0.457 | 1.4 |
+| DSVT (Run B) | 0.289 ± 0.029 | -0.025 | 0.038 ± 0.007 | 0.407 ± 0.014 | | | | | 0.480 | 0.432 | 1.2 |
+| Dense: conv mixer | 0.284 ± 0.054 | -0.030 | 0.046 ± 0.009 | 0.411 ± 0.033 | 0.121 | 0.299 | 0.296 | 0.244 | 0.423 | 0.520 | 4.2 |
+| Dense: neighborhood attention | 0.256 ± 0.037 | -0.059* | 0.040 ± 0.008 | 0.386 ± 0.026 | 0.098 | 0.278 | 0.277 | 0.216 | 0.390 | 0.502 | 2.0 |
+| Dense: identity (floor) | 0.246 ± 0.005 | -0.068* | 0.044 ± 0.004 | 0.392 ± 0.006 | 0.098 | 0.270 | 0.277 | 0.199 | 0.383 | 0.523 | 1.3 |
+| FSHNet (CVPR 2025) | 0.240 ± 0.017 | -0.075* | 0.037 ± 0.003 | 0.387 ± 0.010 | | | | | 0.450 | 0.438 | 2.6 |
+| Dense: conv + global attention | 0.165 ± 0.047 | -0.150* | 0.030 ± 0.010 | 0.308 ± 0.088 | 0.071 | 0.176 | 0.191 | 0.131 | 0.255 | 0.507 | 4.6 |
+| SST (Run D) | 0.159 ± 0.102 | -0.156* | 0.021 ± 0.014 | 0.335 ± 0.054 | | | | | 0.312 | 0.313 | 1.3 |
+| PointPillars, scratch (1 seed) | 0.190 | | 0.018 | 0.370 | | | | | | | |
+
+Per seed (666 / 1234 / 2024): sparse A 0.348 / 0.318 / 0.279; dense A fp32 0.345 / 0.337 / 0.298;
+dense A bf16 0.361 / 0.350 / 0.335. Single-seed extras (666): sparse A 12 epochs 0.346, LR 2e-3 0.353,
+LR 5e-4 0.308. Zero-shot (pretrained KITTI / nuScenes detectors, no training on Diver3D): ~0.000
+(`zeroshot/BENCHMARK_zeroshot.md`).
+
+Findings: dense conv slightly beats sparse conv (more recall, better far range); dense attention does
+not beat conv; removing attention at test time drops attention models to ~0 (they use it, but it does
+not generalise from 21 training scenes); across ~15 attention variants none beats sparse conv.
+
+## Pipeline 2 (3D head, docs/HEAD3D_PLAN.md)
+
+### Pretrained encoders vs the same network from scratch, LR 2e-4
+
+| encoder | params | start | seeds | AP3D@0.35 | vs A | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | h |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Utonia-small | 37M | pretrained | 3 | **0.434 ± 0.028** | +0.119* | 0.062 ± 0.005 | 0.488 ± 0.013 | 0.123 | 0.475 | 0.471 | 0.344 | 0.616 | 0.585 | 3.6 |
+| Utonia-small | 37M | scratch | 3 | 0.328 ± 0.005 | +0.013 | 0.041 ± 0.001 | 0.429 ± 0.003 | 0.088 | 0.362 | 0.373 | 0.257 | 0.476 | 0.573 | 3.6 |
+| PTv3-nuScenes | 46M | pretrained | 3 | **0.430 ± 0.018** | +0.115* | 0.062 ± 0.010 | 0.483 ± 0.011 | 0.120 | 0.477 | 0.474 | 0.341 | 0.619 | 0.555 | 3.9 |
+| PTv3-nuScenes | 46M | scratch | 3 | 0.390 ± 0.024 | +0.075* | 0.063 ± 0.005 | 0.464 ± 0.012 | 0.123 | 0.416 | 0.400 | 0.328 | 0.564 | 0.557 | 3.9 |
+| Utonia-tiny | 9.3M | pretrained | 3 | **0.418 ± 0.018** | +0.104* | 0.056 ± 0.008 | 0.480 ± 0.009 | 0.106 | 0.465 | 0.469 | 0.331 | 0.607 | 0.566 | 3.0 |
+| Utonia-tiny | 9.3M | scratch | 3 | 0.308 ± 0.007 | -0.007 | 0.035 ± 0.003 | 0.418 ± 0.003 | 0.081 | 0.344 | 0.368 | 0.234 | 0.465 | 0.552 | 3.0 |
+| Sonata | 108M | pretrained | 1 | 0.412 | +0.097 | 0.059 | 0.477 | 0.141 | 0.434 | 0.410 | 0.354 | 0.587 | 0.583 | 10.0 |
+| Sonata | 108M | scratch | 1 | 0.311 | -0.004 | 0.043 | 0.427 | 0.113 | 0.329 | 0.352 | 0.240 | 0.497 | 0.528 | 10.0 |
+| LitePT-S | 12.7M | pretrained | 1 | 0.402 | +0.087 | 0.072 | 0.483 | 0.119 | 0.448 | 0.431 | 0.330 | 0.596 | 0.555 | 2.7 |
+| LitePT-S | 12.7M | scratch | 1 | 0.341 | +0.026 | 0.054 | 0.442 | 0.098 | 0.376 | 0.375 | 0.266 | 0.481 | 0.580 | 2.7 |
+| DSVT | | pretrained | 1 | 0.111 | -0.204 | 0.005 | 0.323 | 0.025 | 0.124 | 0.131 | 0.083 | 0.252 | 0.374 | 2.1 |
+
+Per seed AP3D@0.35 (666 / 1234 / 2024): Utonia-small pre 0.466 / 0.412 / 0.424, scratch 0.323 / 0.328 /
+0.333; PTv3-nuScenes pre 0.450 / 0.413 / 0.428, scratch 0.369 / 0.416 / 0.384; Utonia-tiny pre 0.411 /
+0.406 / 0.439, scratch 0.305 / 0.303 / 0.316.
+
+Gain from pretraining (paired by seed): Utonia-small +0.143 / +0.084 / +0.091; Utonia-tiny +0.106 /
++0.103 / +0.123; PTv3-nuScenes +0.081 / -0.003 / +0.044 (and none at AP3D@0.50).
+
+### Pretrained at LR 1e-3 (first attempt, seed 666)
+
+| model | AP3D@0.35 | AP3D@0.50 | SDS |
+|---|---|---|---|
+| LitePT-S pretrained | 0.289 | 0.034 | 0.415 |
+| LitePT-S scratch | 0.262 | 0.038 | 0.401 |
+| DSVT pretrained | 0.109 | 0.006 | 0.327 |
+
+### Encoders from scratch (no released weights), seed 666
+
+| encoder | LR | AP3D@0.35 | vs A | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | h |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| PTv3 (ours, 0.1x0.1x0.5 m voxels) | 1e-3 | 0.236 | -0.079 | 0.034 | 0.381 | 0.044 | 0.268 | 0.303 | 0.161 | 0.389 | 0.499 | 2.3 |
+| PTv3 (ours) | 2e-4 | 0.235 | -0.080 | 0.034 | 0.378 | 0.042 | 0.267 | 0.281 | 0.175 | 0.379 | 0.501 | 2.3 |
+| hybrid RoPE | 1e-3 | 0.233 | -0.082 | 0.028 | 0.386 | 0.039 | 0.275 | 0.285 | 0.174 | 0.429 | 0.435 | 1.9 |
+| hybrid RoPE | 2e-4 | 0.236 | -0.079 | 0.025 | 0.379 | 0.040 | 0.287 | 0.265 | 0.168 | 0.420 | 0.438 | 1.9 |
+| dense conv mixer | 1e-3 | 0.219 | -0.096 | 0.023 | 0.374 | 0.065 | 0.238 | 0.224 | 0.179 | 0.376 | 0.459 | 8.7 |
+| dense hybrid | 1e-3 | 0.214 | -0.101 | 0.026 | 0.367 | 0.045 | 0.245 | 0.247 | 0.167 | 0.350 | 0.534 | 10.5 |
+| hybrid CPE | 1e-3 | 0.214 | -0.101 | 0.024 | 0.376 | 0.052 | 0.249 | 0.223 | 0.171 | 0.433 | 0.398 | 1.9 |
+| Dense Run A layers | 1e-3 | 0.195 | -0.120 | 0.028 | 0.364 | 0.030 | 0.231 | 0.259 | 0.137 | 0.350 | 0.428 | 2.5 |
+| PTv3, point tokens (1 cm) | 1e-3 | 0.178 | -0.137 | 0.013 | 0.355 | 0.073 | 0.183 | 0.172 | 0.150 | 0.360 | 0.398 | 2.8 |
+| sparse conv | 1e-3 | 0.177 | -0.138 | 0.017 | 0.358 | 0.039 | 0.203 | 0.224 | 0.111 | 0.351 | 0.394 | 1.7 |
+| sparse conv | 2e-4 | 0.120 | -0.195 | 0.009 | 0.322 | 0.034 | 0.136 | 0.160 | 0.080 | 0.290 | 0.336 | 1.7 |
+| dense neighborhood attention | 1e-3 | 0.145 | -0.170 | 0.012 | 0.336 | 0.033 | 0.167 | 0.160 | 0.107 | 0.271 | 0.443 | 5.7 |
+| DSVT | 1e-3 | 0.140 | -0.175 | 0.010 | 0.334 | 0.017 | 0.165 | 0.147 | 0.110 | 0.299 | 0.370 | 2.1 |
+| SST | 1e-3 | 0.099 | -0.216 | 0.005 | 0.307 | 0.027 | 0.110 | 0.136 | 0.063 | 0.251 | 0.346 | 2.3 |
+| dense identity (floor) | 1e-3 | 0.084 | -0.231 | 0.002 | 0.304 | 0.023 | 0.089 | 0.088 | 0.068 | 0.261 | 0.221 | 4.8 |
+
+### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
+
+All pipeline 2 configs pass, including Sonata after the fused-attention fix (0.99). Utonia-small fails at
+LR 1e-3 (0.11) and passes at LR 2e-4 (0.99). The Utonia-small LR 2e-4 sanity run also showed tilt
+error ~62 deg with near-perfect centres: the expected cost of yaw-only boxes.
+
+## Findings so far
+
+1. Pipeline 2 with a pretrained encoder (0.42-0.43, 3 seeds) beats the best pipeline 1 model (0.349).
+2. Self-supervised Utonia pretraining adds ~+0.11 on all 6 paired seeds; PTv3-nuScenes adds +0.04 on
+   average (not significant with 3 seeds, none at AP3D@0.50).
+3. The three best pretrained models are tied; Utonia-small (37M) is not better than Utonia-tiny (9.3M).
+4. From scratch, PTv3-nuScenes (5 cm tokens, 46M) is strong (0.390); Utonia from scratch is weak
+   (0.31-0.33). Our small PTv3 on 0.1x0.1x0.5 m voxels scores 0.235 (token size, model size and input
+   scaling all differ; not separated yet).
+5. LR 2e-4 helps LitePT (0.262 -> 0.341 from scratch) but not our small voxel encoders
+   (PTv3 / hybrid RoPE unchanged, sparse conv worse).
+6. In pipeline 2, global attention on top of sparse conv helps (0.236 vs 0.120 at 2e-4, 0.233 vs 0.177
+   at 1e-3, one seed each). In pipeline 1 it did not (0.310 vs 0.315).
+7. DSVT's nuScenes weights do not transfer (its pillar position encoding does not fit our 3D voxels).
+8. AP3D@0.50 is low everywhere (best 0.072): box tightness is the main weakness.
+9. Hybrid RoPE is a small single-scale relative of LitePT (conv, then attention with RoPE); hybrid CPE of
+   PTv3. Their pretrained "big versions" are LitePT and PTv3-nuScenes.
+
+## Pretrained checkpoints found (search of 2026-12-14)
+
+Used: LitePT-S nuScenes, PTv3-nuScenes, Sonata, Utonia tiny / small, DSVT-nuScenes
+(`scripts/get_pretrained.sh`).
+
+Not used yet, transformers / point networks: Concerto (Pointcept, Hugging Face, not checked),
+ScaLR / WaffleIron (valeoai/ScaLR, Apache, multi-LiDAR distilled from DINOv2), Utonia-base (137M).
+
+Not used yet, sparse CNNs (download confirmed): MMDetection3D MinkUNet18/34 (SemanticKITTI; spconv,
+torchsparse and Minkowski versions), SPVCNN, Cylinder3D, CenterPoint nuScenes; OpenPCDet CenterPoint
+nuScenes (voxel 0.1 / 0.075, VoxelResBackBone8x), VoxelNeXt, SECOND, Voxel R-CNN, PV-RCNN, PointPillars;
+self-supervised ALSO, BEVContrast, SLidR (Apache, SR-UNet / VoxelNet on nuScenes, SemanticKITTI), TARL,
+SegContrast (MIT, MinkUNet), BEV-MAE (Waymo, academic only), AD-PT (ONCE), PonderV2 and MSC (indoor
+SpUNet). Listed but no weights: Pointcept SpUNet / OA-CNNs / SPVCNN on outdoor data, Occupancy-MAE,
+SPOT, Seal, SCPNet.
+
+Dense: no dense 3D CNN pretrained on LiDAR or point clouds exists. LMSCNet (LiDAR scene completion) is
+a 2D CNN with height as channels. Dense 3D CNN weights exist only for medical volumes (STU-Net,
+MedicalNet, nnFoundationCNN, OpenMind ResEnc-L, Models Genesis) and video (torchvision r3d / mc3 /
+r2plus1d, PyTorchVideo X3D / I3D / SlowFast); judged not worth it (domain too far from sparse sonar).
+
+## Decisions and engineering notes
+
+- Pipeline 2 pretrained runs use LR 2e-4 (LitePT: 0.289 at 1e-3 vs 0.402 at 2e-4).
+- PTv3 and Sonata use torch's fused scaled_dot_product_attention (flag `USE_SDPA`), same result to 1e-7;
+  without it Sonata ran out of memory on the 16 GB GPU.
+- Checkpoints: only the newest keeps the optimizer state (`ckpt_slim.py`, setup patch [3f]); queues keep
+  only the final checkpoint (`KEEP_CKPTS=last`). Epoch-10 checkpoints were deleted on 2026-12-14 to free
+  disk, so the attention-removed test (`attn_off_test.sh`) can only use epoch 12 for older runs.
+- Queues stop before a run if the disk has < 5 GB free. The lab disk is ~295 GB and nearly full;
+  ~230 GB is used outside the home folder (not investigated).
+- Utonia-tiny is the preferred base model if it ties with PTv3-nuScenes after augmentation (5x smaller).
+
+## Open plans
+
+1. Seeds for the report (the supervisor wants pipeline 1-style statistics for pipeline 2):
+   tier 1 (~31 h): LitePT pre / scratch seeds 1234, 2024; pipeline 2 sparse conv, hybrid RoPE, PTv3,
+   DSVT, SST from scratch at LR 1e-3, seeds 1234, 2024. Tier 2 (~100 h): dense encoders, Sonata.
+2. Pretrained CNN in pipeline 2: MinkUNet34 (spconv, SemanticKITTI) pretrained vs scratch; then
+   hybrid RoPE on top of the pretrained conv. Check the file's tensor shapes first.
+3. Pipeline 1 with pretrained weights (fair pipeline comparison): PTv3-nuScenes in the BEV pipeline;
+   CenterPoint-nuScenes whole detector.
+4. Concerto (check weights), then ScaLR.
+5. Data augmentation on Utonia-tiny and PTv3-nuScenes (seed 666), then a full-rotation head.
+6. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
