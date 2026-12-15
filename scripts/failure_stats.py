@@ -23,6 +23,14 @@ is matched like the official scorer does: 3D IoU >= 0.35, highest score first.
      background        no diver nearby: the model fired on something else
    Reported for all false alarms and for those within 2 m of the sonar.
 
+3) Empty frames (no diver; ~26% of val). OpenPCDet skips them in training, so the model never learns
+   "nothing here" from a whole frame. For each run:
+     n                       empty val frames scored
+     frames with FA          share of empty frames with at least one detection (all are false alarms)
+     FA per empty frame      false alarms per empty frame
+     FA per diver frame      false alarms per frame that has a diver, for comparison
+     share of FA on empty    share of all false alarms that fall on empty frames
+
 Results per run, then per model (mean over seeds); CSV in logs/failure_stats_epochs_<epochs>.csv.
 """
 import argparse
@@ -72,7 +80,8 @@ def analyse_file(pred_path):
     pred = s.load_boxes(pred_path, require_score=True, max_file_mb=0)
     cnt = {'post': {p: dict(n=0, tp3d=0, tpbev=0, touched=0, iou=0.0) for p in POSTURES},
            'pr': {(p, b): dict(n=0, tp3d=0) for p in POSTURES for b, _, _ in BANDS},
-           'fa': {sc: {k: 0 for k in FA_KINDS} for sc in ('all', 'within 2 m')}}
+           'fa': {sc: {k: 0 for k in FA_KINDS} for sc in ('all', 'within 2 m')},
+           'empty': dict(frames=0, frames_with_fa=0, fa=0, diver_frames=0, diver_fa=0)}
     for t, preds in pred.items():
         gts = _gt.get(t)
         if gts is None:
@@ -86,6 +95,15 @@ def analyse_file(pred_path):
             i3 = ib = np.zeros((len(preds), len(gts)))
             m3 = mb = np.full(len(preds), -1)
         hit3 = set(int(j) for j in m3 if j >= 0)
+        n_fa = int(sum(1 for i in range(len(preds)) if m3[i] < 0))
+        e = cnt['empty']
+        if gts:
+            e['diver_frames'] += 1
+            e['diver_fa'] += n_fa
+        else:
+            e['frames'] += 1
+            e['frames_with_fa'] += n_fa > 0
+            e['fa'] += n_fa
         hitb = set(int(j) for j in mb if j >= 0)
         for j, g in enumerate(gts):
             p, b = posture(g), band(g.center)
@@ -130,6 +148,14 @@ def summarise(c):
     for sc, x in c['fa'].items():
         tot = sum(x.values())
         out[('false alarms', sc)] = dict(n=tot, **{k: x[k] / tot if tot else float('nan') for k in FA_KINDS})
+    e = c['empty']
+    all_fa = e['fa'] + e['diver_fa']
+    out[('empty frames', 'empty val frames')] = {
+        'n': e['frames'],
+        'frames with FA': e['frames_with_fa'] / e['frames'] if e['frames'] else float('nan'),
+        'FA per empty fr': e['fa'] / e['frames'] if e['frames'] else float('nan'),
+        'FA per diver fr': e['diver_fa'] / e['diver_frames'] if e['diver_frames'] else float('nan'),
+        'share FA empty': e['fa'] / all_fa if all_fa else float('nan')}
     return out
 
 
@@ -204,9 +230,9 @@ def main():
         by_model.setdefault(cfg, []).append(summarise(c))
     model_rows = [(f'{MODEL_NAMES.get(cfg, cfg)} ({len(v)}s)', mean_dicts(v)) for cfg, v in by_model.items()]
 
-    for section in ('posture', 'posture x range', 'false alarms'):
+    for section in ('posture', 'posture x range', 'false alarms', 'empty frames'):
         print_section(f'per run, epochs {args.epochs}', run_rows, section)
-    for section in ('posture', 'posture x range', 'false alarms'):
+    for section in ('posture', 'posture x range', 'false alarms', 'empty frames'):
         print_section(f'per model, mean over seeds, epochs {args.epochs}', model_rows, section)
 
     out_csv = REPO / 'logs' / f'failure_stats_epochs_{args.epochs.replace(",", "_")}.csv'
