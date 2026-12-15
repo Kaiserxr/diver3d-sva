@@ -176,10 +176,7 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
 
 1. Proposed next, in order: MinkUNet34 pretrained (3 seeds); LitePT pretrained seeds 1234, 2024;
    Concerto (check weights and size first).
-2. Pretrained CNN in pipeline 2: MinkUNet34 (spconv, SemanticKITTI) pretrained vs scratch; then
-   hybrid RoPE on top of the pretrained conv. Check the file's tensor shapes first.
-3. Pipeline 1 with pretrained weights (fair pipeline comparison): PTv3-nuScenes in the BEV pipeline;
-   CenterPoint-nuScenes whole detector.
-4. Concerto (check weights), then ScaLR.
-5. Data augmentation on Utonia-tiny and PTv3-nuScenes (seed 666), then a full-rotation head.
-6. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
+2. Later pretrained options: CenterPoint-nuScenes encoder (needs a new upsampling decoder),
+   BEVContrast / ALSO SR-UNet (MinkowskiEngine format, needs conversion), ScaLR / WaffleIron.
+3. Data augmentation on the best pretrained models, then a full-rotation head.
+4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
