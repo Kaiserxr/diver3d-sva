@@ -160,7 +160,23 @@ r2plus1d, PyTorchVideo X3D / I3D / SlowFast); judged not worth it (domain too fa
 - Empty frames (~27% of Diver3D, no diver) are skipped in training by OpenPCDet (`dataset.py`: a
   training frame with no gt box is replaced by a random other frame). True for every run so far, both
   pipelines. Validation keeps them, so any detection there is a false alarm; precision is ~0.43-0.58 for
-  all models. Not yet measured how many false alarms fall on empty frames.
+  all models. Measured 2026-12-15 (`failure_stats.py`, epochs 6-12, seeds pooled; ~26% of val frames are empty):
+
+  | model | empty frames with a detection | FA per empty frame | FA per diver frame | share of FA on empty frames |
+  |---|---|---|---|---|
+  | PTv3-nuScenes pre | 0.620 | 0.710 | 0.385 | 0.393 |
+  | Utonia-tiny pre | 0.548 | 0.641 | 0.369 | 0.379 |
+  | Utonia-small pre | 0.521 | 0.596 | 0.349 | 0.375 |
+  | LitePT pre (LR 2e-4) | 0.535 | 0.632 | 0.418 | 0.347 |
+  | Sonata pre | 0.422 | 0.481 | 0.337 | 0.333 |
+  | PTv3-nuScenes scratch | 0.501 | 0.572 | 0.383 | 0.344 |
+  | Utonia-tiny scratch | 0.353 | 0.388 | 0.345 | 0.284 |
+  | Utonia-small scratch | 0.351 | 0.383 | 0.321 | 0.296 |
+
+  Pretrained models put ~1.7x more false alarms on an empty frame than on a diver frame, and fire on more
+  than half of all empty frames; pretraining raises false alarms on empty frames (Utonia-tiny 0.39 -> 0.64
+  per frame) while those on diver frames stay about the same. So keeping empty frames in training is worth
+  testing.
 - Pipeline 2 pretrained runs use LR 2e-4 (LitePT: 0.289 at 1e-3 vs 0.402 at 2e-4).
 - PTv3 and Sonata use torch's fused scaled_dot_product_attention (flag `USE_SDPA`), same result to 1e-7;
   without it Sonata ran out of memory on the 16 GB GPU.
