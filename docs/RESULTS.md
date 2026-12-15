@@ -161,7 +161,8 @@ r2plus1d, PyTorchVideo X3D / I3D / SlowFast); judged not worth it (domain too fa
 - PTv3 and Sonata use torch's fused scaled_dot_product_attention (flag `USE_SDPA`), same result to 1e-7;
   without it Sonata ran out of memory on the 16 GB GPU.
 - Checkpoints: only the newest keeps the optimizer state (`ckpt_slim.py`, setup patch [3f]); queues keep
-  only the final checkpoint (`KEEP_CKPTS=last`). Epoch-10 checkpoints were deleted on 2026-12-14 to free
+  only the final checkpoint (`KEEP_CKPTS=last`). From 2026-12-15 a finished run also loses the optimizer state of its last
+  checkpoint (`train.sh` runs `ckpt_slim.py --all`; finished runs are never resumed). Epoch-10 checkpoints were deleted on 2026-12-14 to free
   disk, so the attention-removed test (`attn_off_test.sh`) can only use epoch 12 for older runs.
 - Queues stop before a run if the disk has < 5 GB free. The lab disk is ~295 GB and nearly full;
   ~230 GB is used outside the home folder (not investigated).

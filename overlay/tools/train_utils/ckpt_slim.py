@@ -16,6 +16,10 @@ Used two ways:
   * by hand, on runs that already have full checkpoints:
         python overlay/tools/train_utils/ckpt_slim.py <run dir or ckpt dir> [...]   # dry run
         python overlay/tools/train_utils/ckpt_slim.py --yes <run dir or ckpt dir> [...]
+  * --all: also slim the newest checkpoint, but only in runs that have a FINISHED marker (a finished
+    run is never resumed, so it needs no optimizer at all). train.sh does this when a run finishes.
+    Every finished run under the output folder, e.g. to free disk:
+        python overlay/tools/train_utils/ckpt_slim.py --all --yes third_party/OpenPCDet/output/diver3d_models/*/*
 """
 import glob
 import os
@@ -59,15 +63,23 @@ def slim_previous(newest):
 
 def main(argv):
     yes = '--yes' in argv
-    dirs = [a for a in argv if a != '--yes']
+    slim_all = '--all' in argv
+    dirs = [a for a in argv if a not in ('--yes', '--all')]
     if not dirs:
         print(__doc__)
         return 1
     total = 0
     for d in dirs:
+        if not os.path.isdir(d):
+            continue
         ckpt_dir = d if os.path.basename(os.path.normpath(d)) == 'ckpt' else os.path.join(d, 'ckpt')
         files = _ckpts(ckpt_dir)
-        for f in files[:-1]:                                  # the newest keeps its optimizer (resume)
+        if not files:
+            continue
+        finished = os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(ckpt_dir)), 'FINISHED'))
+        # the newest keeps its optimizer (needed to resume), unless the run has finished and --all is given
+        todo = files if (slim_all and finished) else files[:-1]
+        for f in todo:
             if yes:
                 try:
                     saved = slim_file(f)
@@ -77,9 +89,10 @@ def main(argv):
                 total += saved
                 print(f'slimmed {f}: -{saved / 1e9:.2f} GB')
             else:
-                print(f'would slim {f} ({os.path.getsize(f) / 1e9:.2f} GB now)')
-        if files:
-            print(f'kept full (newest): {files[-1]}')
+                print(f'would slim {f} ({os.path.getsize(f) / 1e9:.2f} GB now; nothing is freed if already slim)')
+        if len(todo) < len(files):
+            why = 'run not finished' if slim_all else 'newest'
+            print(f'kept full ({why}): {files[-1]}')
     if yes:
         print(f'freed {total / 1e9:.2f} GB')
     else:

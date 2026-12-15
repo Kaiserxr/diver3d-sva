@@ -88,4 +88,9 @@ echo -e "\nfinished $(date -Is) with exit code $STATUS" | tee -a "$LOG"
 if [[ "$STATUS" == 0 && -n "${KEEP_CKPTS:-}" ]]; then
     bash "$REPO/scripts/prune_checkpoints.sh" --yes --keep "$KEEP_CKPTS" --sanity-keep "$KEEP_CKPTS" "$OUT" | tee -a "$LOG"
 fi
+# a finished run is never resumed: drop the optimizer state from its remaining checkpoints too
+# (weights and scores untouched; about 2/3 of each file). PCDET_SLIM_CKPTS=0 keeps it.
+if [[ "$STATUS" == 0 && "${PCDET_SLIM_CKPTS:-1}" == 1 ]]; then
+    python "$REPO/overlay/tools/train_utils/ckpt_slim.py" --all --yes "$OUT" 2>&1 | tail -n 1 | tee -a "$LOG" || true
+fi
 exit "$STATUS"
