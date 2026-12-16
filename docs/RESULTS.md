@@ -106,6 +106,45 @@ Gain from pretraining (paired by seed): Utonia-small +0.143 / +0.084 / +0.091; U
 | SST | 1e-3 | 0.099 | -0.216 | 0.005 | 0.307 | 0.027 | 0.110 | 0.136 | 0.063 | 0.251 | 0.346 | 2.3 |
 | dense identity (floor) | 1e-3 | 0.084 | -0.231 | 0.002 | 0.304 | 0.023 | 0.089 | 0.088 | 0.068 | 0.261 | 0.221 | 4.8 |
 
+### Protocol tests (2026-12-16), Utonia-tiny pretrained, LR 2e-4, seed 666
+
+| run | epochs scored | AP3D@0.35 | AP3D@0.50 | SDS | recall | precision | h |
+|---|---|---|---|---|---|---|---|
+| baseline (runP, stop at 12) | 6-12 | 0.411 | 0.064 | 0.480 | | | 3.0 |
+| full 20 epochs (runQ), same run | 6-12 | 0.408 | 0.061 | 0.475 | | | 5.0 |
+| full 20 epochs (runQ), end of schedule | 16-20 | 0.346 | 0.050 | 0.440 | 0.457 | 0.675 | 5.0 |
+| keep empty frames (_empty, runP) | 6-12 | 0.374 | 0.048 | 0.451 | 0.501 | 0.678 | 10.0 |
+
+runQ per epoch: 0.417 0.517 0.403 0.409 0.519 | 0.300 0.369 0.479 0.400 0.432 0.458 0.422 | 0.404 0.396
+0.367 0.374 0.367 0.345 0.315 0.327.
+
+- runQ reproduces runP over epochs 6-12 (0.408 vs 0.411): the bench is repeatable.
+- **Training to the end of the schedule hurts** (0.346 at epochs 16-20): the model overfits the 21
+  training scenes and gets more cautious (precision up, recall down). Stop at 12 stays.
+- **Epoch-to-epoch noise is large** (0.30 to 0.48 between neighbouring epochs): single-epoch numbers
+  mean little; averaging 6-12 is needed. Weight EMA (used by APC_TDC) should smooth this.
+- **Keeping empty frames: -0.037 at the 0.3 cut-off**, again precision up / recall down. At a 0.1
+  cut-off its epoch-12 checkpoint is better than the baseline's (0.473 vs 0.424), but that is one
+  epoch of a noisy curve. Not adopted for now; recheck once evaluation uses the 0.1 cut-off.
+
+### Score cut-off 0.1 instead of 0.3 (epoch-12 checkpoints only, rescore_threshold.sh)
+
+AP3D@0.35, mean over seeds 666 / 1234 / 2024 at epoch 12, cut-off 0.3 -> 0.1:
+
+| model | 0.3 | 0.1 | gain |
+|---|---|---|---|
+| Sonata pre | 0.417 | **0.491** | +0.074 |
+| Utonia-small pre | 0.431 | **0.488** | +0.057 |
+| PTv3-nuScenes pre | 0.422 | 0.462 | +0.040 |
+| Utonia-tiny pre | 0.406 | 0.458 | +0.052 |
+
+Every run gains (+0.03 to +0.09; AP3D@0.50 +0.003 to +0.01; TPs +10-30%). The order of the top
+models shifts a little (Sonata gains most), so the 0.3 cut-off was hiding real detections.
+Per run: Sonata pre s666 0.431->0.506, s1234 0.408->0.469, s2024 0.411->0.497; Utonia-small pre s666 0.441->0.503,
+s1234 0.433->0.476, s2024 0.419->0.484; PTv3-nuScenes pre s666 0.390->0.418, s1234 0.398->0.441,
+s2024 0.477->0.528; Utonia-tiny pre s666 0.342->0.424, s1234 0.415->0.456, s2024 0.461->0.493;
+Utonia-tiny pre _empty s666 0.363->0.473.
+
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
 All pipeline 2 configs pass, including Sonata after the fused-attention fix (0.99). Utonia-small fails at
@@ -205,6 +244,9 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    h3d_ptv3nus_pre_lr2e-4_empty, seed 666 (~3 h + ~4 h), to compare with 0.411 and 0.450 (same seed).
 2c. Protocol review (2026-12-15, outside review checked against the code). All runs share one protocol,
    so rankings stand and nothing is retrained; these only lower absolute numbers:
+   RESULT (2026-12-16, see Protocol tests): 20 epochs hurt (stop at 12 stays); empty frames -0.037 at
+   cut-off 0.3 (not adopted yet); cut-off 0.1 adds +0.04 to +0.07 on every model (adopt for new runs,
+   computing the 0.3 numbers from the same predictions so old and new stay comparable).
    - Stop at epoch 12 of a 20-epoch one-cycle (PCT_START 0.4): epochs 6-12 run at ~75-100% of peak LR,
      no model gets the low-LR end. Test: Utonia-tiny pre seed 666 to epoch 20, with and without empty
      frames (tags runQ_s666 / runP_s666). Report keeps 6-12; `report.py --epochs 16-20` for the end.
