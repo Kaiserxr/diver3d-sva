@@ -211,7 +211,14 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    - Score cut-off 0.3 (SonarVoxNet protocol, also used for pipeline 1) lowers AP. Cheap check, no
      training: `bash scripts/rescore_threshold.sh 0.1 12` on the kept epoch-12 checkpoints.
    - Yaw-only ceiling measured: perfect yaw boxes score AP3D@0.35 0.94 / @0.50 0.66 (best model 0.43 / 0.07),
-     so the yaw-only target is not what limits us now. A tighter (max-IoU) yaw target can come later.
+     so the yaw-only target is reachable in principle. But the ceiling only says the target can be
+     scored, not that it is easy to learn: an enclosing yaw box changes size as the diver tilts, so the
+     size targets are noisy. The SonarVoxNet paper's SO(3) head adds ~0.33 on the same backbone, and
+     APC_TDC (test AP3D@0.35 0.80) uses a 6D rotation head. So the rotation head moves up: right after
+     the augmentation test, not last. APC also has every item in this list fixed (24 epochs to the
+     end of a cosine schedule, AdamW + EMA, beam-space copy-paste + mirror + small rotations, top-100
+     with no score cut-off, 6 features per voxel, 0.25 m z cells), plus a 5-frame model, ensemble,
+     tracking and point-count rescoring (its 0.80 is the full system on test, not a single model).
    - Minor / unchecked: 0.5 m head cells in z; intensity fed in [0, 1] where Pointcept uses [-1, 1].
-3. Data augmentation on the best pretrained models, then a full-rotation head.
+3. Data augmentation on Utonia-tiny (1 seed), then a 6D rotation head (APC / SonarVoxNet style), then the top 3 x 3 seeds with both.
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
