@@ -8,7 +8,8 @@ Sections:
   1. Queue: every planned run (from logs/queue_plan.tsv, written by the queue script) with its
      state (done / running + time left / interrupted / failed / pending), and free disk space.
   2. Results per model: mean +- std over finished seeds of the per-run average over epochs 6-12
-     (val, every 4th frame, score >= 0.3, official scorer), overall and split by distance
+     (val, every 4th frame, score > 0.3, official scorer; runs evaluated at 0.1 are filtered to
+     > 0.3 and also shown at 0.1), overall and split by distance
      (< 2 m / >= 2 m) and by angle off-centre (< 15 / >= 15 deg); the difference to Run A and
      whether it is larger than the seed spread.
   3. Results per run (each seed), for checking.
@@ -115,18 +116,29 @@ def run_state(cfg, tag, n_epochs):
     return 'running', progress
 
 
+def cfg_score_thresh(cfg):
+    """Detection score cut-off the config evaluates with (0.3 for every run before 2026-12-16)."""
+    f = REPO / 'overlay' / 'tools' / 'cfgs' / 'diver3d_models' / f'{cfg}.yaml'
+    try:
+        m = re.search(r'^\s*SCORE_THRESH:\s*([0-9.]+)', f.read_text(), re.M)
+        return float(m.group(1)) if m else 0.3
+    except OSError:
+        return 0.3
+
+
 def score_jobs(jobs, data, workers):
+    """jobs: list of (prediction file, min_score or None)."""
     cache_file = LOGS / 'report_cache.json'
     try:
         cache = json.loads(cache_file.read_text())
     except (OSError, ValueError):
         cache = {}
     sig = json.dumps(BANDS)
-    keys = [f'{p}|{os.path.getmtime(p):.0f}|{sig}' for p in jobs]
+    keys = [f'{p}|{os.path.getmtime(p):.0f}|{sig}' + (f'|>{ms}' if ms is not None else '') for p, ms in jobs]
     todo = [(p, k) for p, k in zip(jobs, keys) if k not in cache]
     if todo:
         with ProcessPoolExecutor(workers, initializer=ebr._init, initargs=(data,)) as pool:
-            for (p, k), res in zip(todo, pool.map(ebr.score_file, [(p, BANDS) for p, _ in todo])):
+            for (p, k), res in zip(todo, pool.map(ebr.score_file, [(p[0], BANDS, p[1]) for p, _ in todo])):
                 cache[k] = res
         cache_file.write_text(json.dumps(cache))
     return [cache[k] for k in keys]
@@ -192,16 +204,25 @@ def main():
                     continue    # first dense runs (fp32, 20 epochs): superseded by runG (bf16, stop at 12)
                 if run_dir.joinpath('FINISHED').is_file() or list(run_dir.glob('eval/eval_with_train/epoch_*/*/final_result/data/*.json')):
                     runs.append((cfg_dir.name, run_dir.name))
-    jobs, index = [], []
+    # Main numbers always at cut-off 0.3, so every run stays comparable. Runs evaluated at a lower
+    # cut-off are filtered to > 0.3 here (exactly what the head would have output at 0.3) and also
+    # scored as they are, for the 'cut 0.1' column.
+    jobs, index, low = [], [], {}
     for cfg, tag in runs:
+        th = cfg_score_thresh(cfg)
         for e in epochs:
             f = OUT_ROOT / cfg / tag / ebr.PRED_FILE.format(e)
             if f.is_file():
-                jobs.append(str(f)); index.append((cfg, tag))
-    per_run = {}
+                if th < 0.3:
+                    jobs.append((str(f), 0.3)); index.append(((cfg, tag), 'main'))
+                    jobs.append((str(f), None)); index.append(((cfg, tag), 'low'))
+                    low[(cfg, tag)] = th
+                else:
+                    jobs.append((str(f), None)); index.append(((cfg, tag), 'main'))
+    per_run, per_run_low = {}, {}
     if jobs:
-        for key, res in zip(index, score_jobs(jobs, args.data, args.workers)):
-            per_run.setdefault(key, []).append(res)
+        for (key, kind), res in zip(index, score_jobs(jobs, args.data, args.workers)):
+            (per_run if kind == 'main' else per_run_low).setdefault(key, []).append(res)
 
     def avg(results, band, metric):
         v = [r[band][metric] for r in results if r.get(band) and not math.isnan(r[band][metric])]
@@ -214,6 +235,7 @@ def main():
             'recall': avg(rs, 'all', 'recall'), 'precision': avg(rs, 'all', 'precision'),
             'near': avg(rs, '<2 m', 'AP3D@0.35'), 'far': avg(rs, '>=2 m', 'AP3D@0.35'),
             'centre': avg(rs, 'centre<15', 'AP3D@0.35'), 'off': avg(rs, 'off>=15', 'AP3D@0.35'),
+            'low': avg(per_run_low[(cfg, tag)], 'all', 'AP3D@0.35') if (cfg, tag) in per_run_low else float('nan'),
             'n_ep': len(rs), 'hours': wall_hours(run_logs(cfg, tag)),
         }
     models = {}
@@ -229,7 +251,9 @@ def main():
     parts += ['## 2. Results per model', '',
               f'AP3D@0.35 unless named; each run averaged over epochs {args.epochs}, then mean+-std over seeds.',
               'near/far = diver < 2 m / >= 2 m from the sonar; centre/off = < 15 / >= 15 deg off the beam axis.',
-              f'vs A = difference in AP3D@0.35 to "{LABELS[BASE]}"; "*" = larger than both models\' seed std.', '']
+              f'vs A = difference in AP3D@0.35 to "{LABELS[BASE]}"; "*" = larger than both models\' seed std.',
+              'All columns at score cut-off 0.3. "cut 0.1" = AP3D@0.35 with the lower cut-off, only for runs',
+              'evaluated at 0.1 (configs from 2026-12-16 on).', '']
     order = sorted(models, key=lambda c: (c != BASE, LABELS.get(c, c)))
     base_m, base_s = ms(models.get(BASE, []), 'AP35') if BASE in models else (float('nan'), float('nan'))
     rows = []
@@ -243,14 +267,15 @@ def main():
             diff = f'{d:+.3f}' + ('*' if big else '')
         rows.append([LABELS.get(cfg, cfg), len(vals), fmt(m35, s35), diff, fmt(*ms(vals, 'AP50')), fmt(*ms(vals, 'SDS')),
                      fmt(ms(vals, 'near')[0]), fmt(ms(vals, 'far')[0]), fmt(ms(vals, 'centre')[0]), fmt(ms(vals, 'off')[0]),
-                     fmt(ms(vals, 'recall')[0]), fmt(ms(vals, 'precision')[0]), f'{ms(vals, "hours")[0]:.1f}'])
+                     fmt(ms(vals, 'recall')[0]), fmt(ms(vals, 'precision')[0]), fmt(*ms(vals, 'low')),
+                     f'{ms(vals, "hours")[0]:.1f}'])
     parts += ['```', table(['model', 'seeds', 'AP3D@0.35', 'vs A', 'AP3D@0.50', 'SDS', 'near', 'far', 'centre', 'off',
-                            'recall', 'precision', 'h/run'], rows) if rows else '(no finished runs yet)', '```', '']
+                            'recall', 'precision', 'cut 0.1', 'h/run'], rows) if rows else '(no finished runs yet)', '```', '']
 
     parts += ['## 3. Results per run', '']
     rows = [[f'{LABELS.get(c, c)} [{t}]', v['n_ep'], fmt(v['AP35']), fmt(v['AP50']), fmt(v['SDS']), fmt(v['near']),
-             fmt(v['off']), f'{v["hours"]:.1f}'] for (c, t), v in sorted(run_vals.items(), key=lambda x: (LABELS.get(x[0][0], x[0][0]), x[0][1]))]
-    parts += ['```', table(['run', 'epochs', 'AP3D@0.35', 'AP3D@0.50', 'SDS', 'near', 'off', 'hours'], rows)
+             fmt(v['off']), fmt(v['low']), f'{v["hours"]:.1f}'] for (c, t), v in sorted(run_vals.items(), key=lambda x: (LABELS.get(x[0][0], x[0][0]), x[0][1]))]
+    parts += ['```', table(['run', 'epochs', 'AP3D@0.35', 'AP3D@0.50', 'SDS', 'near', 'off', 'cut 0.1', 'hours'], rows)
               if rows else '(none)', '```', '']
 
     if plot_curves(runs):

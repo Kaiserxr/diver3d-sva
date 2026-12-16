@@ -263,4 +263,14 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
      tracking and point-count rescoring (its 0.80 is the full system on test, not a single model).
    - Minor / unchecked: 0.5 m head cells in z; intensity fed in [0, 1] where Pointcept uses [-1, 1].
 3. Data augmentation on Utonia-tiny (1 seed), then a 6D rotation head (APC / SonarVoxNet style), then the top 3 x 3 seeds with both.
+   READY (2026-12-16): scripts/queue_aug.sh, Utonia-tiny pre seed 666, stop at 12, 4 runs (~13 h):
+   _aug (y-mirror, yaw +-5 deg, height shift std 0.15 m), _aug_ema (+ weight EMA 0.999), _ema, _cut01
+   (baseline). New pieces: setup patch [3h] (OPTIMIZATION.EMA_DECAY; checkpoints hold the EMA weights,
+   raw weights in model_state_raw for resuming; ckpt_slim drops them) and evaluation at score cut-off
+   0.1: report.py filters such runs to > 0.3 for the main columns (identical to what the head outputs
+   at 0.3) and adds a 'cut 0.1' column. failure_stats.py / eval_by_range.py still score whatever is
+   in the file, so for 0.1 runs their false-alarm counts are not comparable with older runs.
+   Tested locally: EMA update / save / resume / slim on a toy model; the augmentations keep every
+   diver's points inside its box on 20 real frames; the 0.3 filter equals a filtered file exactly.
+   Not tested: a real GPU run.
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
