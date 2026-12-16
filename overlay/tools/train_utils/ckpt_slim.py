@@ -34,13 +34,14 @@ def _ckpts(ckpt_dir):
 
 
 def slim_file(path):
-    """Drop optimizer_state from one checkpoint, keeping its mtime. Returns bytes saved (0 if none)."""
+    """Drop optimizer_state (and an EMA run's model_state_raw) from one checkpoint, keeping its mtime. Returns bytes saved (0 if none)."""
     ckpt = torch.load(path, map_location='cpu', weights_only=False)
-    if not isinstance(ckpt, dict) or ckpt.get('optimizer_state') is None:
+    if not isinstance(ckpt, dict) or (ckpt.get('optimizer_state') is None and 'model_state_raw' not in ckpt):
         return 0
     before = os.path.getsize(path)
     st = os.stat(path)
     ckpt['optimizer_state'] = None
+    ckpt.pop('model_state_raw', None)              # EMA runs: raw weights are only for resuming
     tmp = path + '.slim_tmp'
     torch.save(ckpt, tmp, _use_new_zipfile_serialization=False)
     os.replace(tmp, path)                                     # atomic: never a half-written checkpoint

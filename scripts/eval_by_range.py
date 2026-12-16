@@ -91,10 +91,18 @@ def _in(box, band):
 
 
 def score_file(job):
-    """Score one prediction file overall and per band. Returns {band: {metric: value} or None}."""
-    pred_path, band_list = job
+    """Score one prediction file overall and per band. Returns {band: {metric: value} or None}.
+
+    job = (pred_path, bands) or (pred_path, bands, min_score). With min_score, detections with
+    score <= min_score are dropped first: a run evaluated at cut-off 0.1 then gives exactly the
+    numbers it would have had at 0.3 (the head takes the top 100 peaks, then the cut-off, then NMS,
+    and a lower-scored box never suppresses a higher one)."""
+    pred_path, band_list = job[:2]
+    min_score = job[2] if len(job) > 2 else None        # keep only score > min_score (as the head's cut-off)
     pred = _scorer.load_boxes(pred_path, require_score=True, max_file_mb=0)
     pred = {t: v for t, v in pred.items() if t in _gt}
+    if min_score is not None:
+        pred = {t: [b for b in v if b.score > min_score] for t, v in pred.items()}
     gt = {t: _gt[t] for t in pred}                      # only the frames that were evaluated
     out = {}
     for band in band_list:

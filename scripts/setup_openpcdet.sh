@@ -66,6 +66,7 @@ link pcdet/models/backbones_3d/vfe/voxel_mean_vfe.py
 link pcdet/models/backbones_2d/map_to_bev/voxel_to_grid_3d.py
 link pcdet/models/dense_heads/center_head_3d.py
 link tools/train_utils/ckpt_slim.py
+link tools/train_utils/ckpt_ema.py
 link pcdet/models/backbones_3d/litept_backbone.py
 link pcdet/models/backbones_3d/litept
 link pcdet/models/backbones_3d/sonata_backbone.py
@@ -228,6 +229,48 @@ if 'KEEP_EMPTY_FRAMES' not in s:
     open(p, 'w', encoding='utf-8').write(s)
 EOF
 echo "[3g]  empty training frames are kept if DATA_CONFIG.KEEP_EMPTY_FRAMES is True"
+
+# 3h. optional weight EMA: OPTIMIZATION.EMA_DECAY > 0 keeps a moving average of the weights; the
+#     checkpoints' model_state is then the average (so evaluation scores it), the raw weights go to
+#     model_state_raw for resuming. Unset = unchanged behaviour. See overlay/tools/train_utils/ckpt_ema.py.
+python3 - "$PCDET/tools/train_utils/train_utils.py" "$PCDET/pcdet/models/detectors/detector3d_template.py" <<'EOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+if 'ema_update' not in s:
+    edits = [
+        ("from pcdet.utils import common_utils, commu_utils\n",
+         "from pcdet.utils import common_utils, commu_utils\n"
+         "from .ckpt_ema import update as ema_update, wrap_state as ema_wrap_state   # diver3d-sva: weight EMA\n"),
+        ("        scaler.step(optimizer)\n        scaler.update()\n",
+         "        scaler.step(optimizer)\n        scaler.update()\n"
+         "        ema_update(model, optim_cfg.get('EMA_DECAY', 0))\n"),
+        ("    return {'epoch': epoch, 'it': it, 'model_state': model_state, 'optimizer_state': optim_state, 'version': version}\n",
+         "    return ema_wrap_state(model, {'epoch': epoch, 'it': it, 'model_state': model_state, 'optimizer_state': optim_state, 'version': version})\n"),
+    ]
+    for old, new in edits:
+        if s.count(old) != 1:
+            sys.exit('could not patch weight EMA: OpenPCDet train_utils.py changed shape')
+        s = s.replace(old, new)
+    open(p, 'w', encoding='utf-8').write(s)
+p = sys.argv[2]
+s = open(p, encoding='utf-8').read()
+if 'model_state_raw' not in s:
+    old = "        self._load_state_dict(checkpoint['model_state'], strict=True)\n\n        if optimizer is not None:\n"
+    if s.count(old) != 1:
+        sys.exit('could not patch EMA resume: OpenPCDet detector3d_template.py changed shape')
+    s = s.replace(old,
+        "        if checkpoint.get('model_state_raw') is not None:   # diver3d-sva: EMA run, resume raw weights + EMA\n"
+        "            self._load_state_dict(checkpoint['model_state_raw'], strict=True)\n"
+        "            dev = next(self.parameters()).device\n"
+        "            self._ema_state = {k: v.to(dev).clone() for k, v in checkpoint['model_state'].items()}\n"
+        "            self._ema_updates = checkpoint.get('ema_updates', 0)\n"
+        "        else:\n"
+        "            self._load_state_dict(checkpoint['model_state'], strict=True)\n"
+        "\n        if optimizer is not None:\n")
+    open(p, 'w', encoding='utf-8').write(s)
+EOF
+echo "[3h]  weight EMA if OPTIMIZATION.EMA_DECAY > 0 (checkpoints then hold the EMA weights)"
 
 # 4. numpy >= 1.24 compatibility (np.int32 / np.float32 are untouched)
 # (on a rerun nothing matches any more; grep then exits 1, which must not stop the script)
