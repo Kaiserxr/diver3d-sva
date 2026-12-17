@@ -10,7 +10,7 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-15.
+Last updated: 2026-12-16 (augmentation + EMA test: Utonia-tiny 0.628, 1 seed).
 
 ## Headline
 
@@ -146,6 +146,29 @@ s1234 0.433->0.476, s2024 0.419->0.484; PTv3-nuScenes pre s666 0.390->0.418, s12
 s2024 0.477->0.528; Utonia-tiny pre s666 0.342->0.424, s1234 0.415->0.456, s2024 0.461->0.493;
 Utonia-tiny pre _empty s666 0.363->0.473.
 
+### Augmentation and weight EMA (2026-12-16, scripts/queue_aug.sh), Utonia-tiny pre, LR 2e-4, seed 666
+
+Augmentation = y-mirror (random_world_flip along x), yaw +-5 deg, height shift std 0.15 m. EMA = weight
+EMA decay 0.999, evaluated with the EMA weights. Epochs 6-12, main columns at cut-off 0.3 (0.1 runs
+filtered to > 0.3, identical to running at 0.3); "cut 0.1" = same predictions unfiltered.
+
+| run | AP3D@0.35 | vs runP s666 | AP3D@0.50 | SDS | near | off | recall | precision | cut 0.1 |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline runP s666 (cut-off 0.3) | 0.411 | | 0.064 | 0.480 | 0.106 | 0.331 | | | n/a |
+| _cut01 (baseline retrained, eval at 0.1) | 0.427 | +0.016 | 0.051 | 0.487 | 0.083 | 0.337 | 0.631 | 0.550 | 0.458 |
+| _ema | 0.462 | +0.051 | 0.059 | 0.502 | 0.108 | 0.354 | 0.645 | 0.582 | 0.502 |
+| _aug | 0.544 | +0.133 | 0.122 | 0.557 | 0.324 | 0.496 | 0.731 | 0.600 | 0.573 |
+| **_aug_ema** | **0.628** | **+0.217** | **0.131** | **0.594** | **0.401** | **0.586** | **0.772** | **0.655** | **0.652** |
+
+(far / centre for _aug_ema: 0.617 / 0.574; _aug 0.526 / 0.525; _ema 0.514 / 0.549; _cut01 0.474 / 0.481.)
+
+- Augmentation is by far the biggest single gain found so far (+0.13, ~5-9x the seed std of 0.015-0.028).
+  Recall and precision both rise, AP3D@0.50 doubles (0.06 -> 0.12), near-range divers 0.11 -> 0.32.
+- EMA alone helps a little (+0.05, about 2 seed std); on top of augmentation it adds another +0.08.
+- _cut01 vs runP (same config, different run): +0.016, i.e. run-to-run noise at a fixed seed.
+- Caveat: one seed, one encoder. Next: confirm with seeds 1234 / 2024, then the encoder comparison has to
+  be rerun with augmentation + EMA for every encoder (the recipe must be the same for all).
+
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
 All pipeline 2 configs pass, including Sonata after the fused-attention fix (0.99). Utonia-small fails at
@@ -274,4 +297,7 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    Tested locally: EMA update / save / resume / slim on a toy model; the augmentations keep every
    diver's points inside its box on 20 real frames; the 0.3 filter equals a filtered file exactly.
    Not tested: a real GPU run.
+   RESULT (2026-12-16): all 4 runs finished (~12 h). Augmentation + EMA 0.628 vs 0.411 (+0.217), see
+   "Augmentation and weight EMA". Both adopted. Next: seeds 1234 / 2024 of _aug_ema, then every
+   encoder with augmentation + EMA, then the 6D rotation head.
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
