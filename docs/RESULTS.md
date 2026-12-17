@@ -10,7 +10,7 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-16 (augmentation + EMA test: Utonia-tiny 0.628, 1 seed).
+Last updated: 2026-12-17 (augmentation + EMA: Utonia-tiny 0.577 ± 0.044, 3 seeds).
 
 ## Headline
 
@@ -168,6 +168,21 @@ filtered to > 0.3, identical to running at 0.3); "cut 0.1" = same predictions un
 - _cut01 vs runP (same config, different run): +0.016, i.e. run-to-run noise at a fixed seed.
 - Caveat: one seed, one encoder. Next: confirm with seeds 1234 / 2024, then the encoder comparison has to
   be rerun with augmentation + EMA for every encoder (the recipe must be the same for all).
+
+Confirmed with 3 seeds (2026-12-17, queue_aug_all.sh stage 1). Utonia-tiny pre _aug_ema vs the plain
+Utonia-tiny pre runs of the same seeds:
+
+| seed | plain | aug + EMA | gain |
+|---|---|---|---|
+| 666 | 0.411 | 0.628 | +0.217 |
+| 1234 | 0.406 | 0.550 | +0.144 |
+| 2024 | 0.439 | 0.553 | +0.114 |
+| **mean** | **0.418 ± 0.018** | **0.577 ± 0.044** | **+0.158** |
+
+3 seeds: AP3D@0.50 0.114 ± 0.015 (plain 0.056), SDS 0.572 ± 0.020 (0.480), near 0.349, far 0.567,
+centre 0.558, off 0.528, recall 0.748 (0.607), precision 0.618 (0.566); cut 0.1 0.600 ± 0.045.
+Per seed AP3D@0.50 0.131 / 0.103 / 0.107. Seed 666 was the lucky one: the real gain is ~+0.16, not
++0.22, but it is positive on every seed and ~4x the larger seed std.
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
