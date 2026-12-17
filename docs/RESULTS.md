@@ -300,4 +300,8 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    RESULT (2026-12-16): all 4 runs finished (~12 h). Augmentation + EMA 0.628 vs 0.411 (+0.217), see
    "Augmentation and weight EMA". Both adopted. Next: seeds 1234 / 2024 of _aug_ema, then every
    encoder with augmentation + EMA, then the 6D rotation head.
+   READY (2026-12-16): scripts/queue_aug_all.sh, 14 runs (~70 h): Utonia-tiny s1234 / s2024, then seed 666
+   of Utonia-small / PTv3-nuScenes / LitePT-S, then their seeds 1234 / 2024, then Sonata x 3 (last, can be
+   stopped). New configs h3d_{utonia_small,ptv3nus,litept,sonata}_pre_lr2e-4_aug_ema.yaml = the base config
+   plus exactly the Utonia-tiny _aug_ema additions (generated, and checked to reproduce that config).
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
