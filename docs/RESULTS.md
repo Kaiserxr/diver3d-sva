@@ -350,7 +350,8 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    Ceiling of yaw-only boxes on those 168 frames: SDS 0.770, AP3D@0.35 0.916, AP3D@0.50 0.659.
    Meeting (supervisor): first pick the encoder, then fuse it with DINOv3 (propose ideas, no training yet);
    augmentation and the rotation head matter later. The challenge ranks by SDS.
-   Fusion blocker found: Diver3D has no camera images. They are in uScenes (arXiv 2608.27795), whose
+   Fusion is a two-person project: this repo is the sonar branch; a teammate has the camera images and does
+   the DINOv3 branch. To agree with her: frame matching and calibration. Diver3D itself has no images; they are in uScenes (arXiv 2608.27795), whose
    GitHub repository was empty on 2026-12-18, and the paper calls the sonar-camera pairs "temporally
    synchronized but not spatially registered" (no reliable extrinsic calibration yet).
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
