@@ -341,4 +341,16 @@ PTv3-nuScenes (done) and Concerto. DSVT (did not transfer), FSHNet, SST: skipped
    of Utonia-small / PTv3-nuScenes / LitePT-S, then their seeds 1234 / 2024, then Sonata x 3 (last, can be
    stopped). New configs h3d_{utonia_small,ptv3nus,litept,sonata}_pre_lr2e-4_aug_ema.yaml = the base config
    plus exactly the Utonia-tiny _aug_ema additions (generated, and checked to reproduce that config).
+   6D ROTATION HEAD READY (2026-12-18): scripts/queue_rot6d.sh, sanity check + Utonia-small x 3 + Utonia-tiny
+   x 3 (~20 h), each against its _aug_ema run. DENSE_HEAD.SO3 + DATA_CONFIG.SO3_BOXES: the head predicts
+   log (l, w, h) and ez, ex (6 numbers, Gram-Schmidt) of the real tilted box; heatmap, centre and NMS are
+   unchanged. Tested locally on CPU with OpenPCDet's own code: yaw-only path bit-identical to before;
+   mirror / rotation / shift keep every body-frame point to 0.003 mm on 47 real frames; a perfect
+   prediction scores SDS / AP3D 1.000 in the official scorer on 168 val frames. Not tested: a real GPU run.
+   Ceiling of yaw-only boxes on those 168 frames: SDS 0.770, AP3D@0.35 0.916, AP3D@0.50 0.659.
+   Meeting (supervisor): first pick the encoder, then fuse it with DINOv3 (propose ideas, no training yet);
+   augmentation and the rotation head matter later. The challenge ranks by SDS.
+   Fusion blocker found: Diver3D has no camera images. They are in uScenes (arXiv 2608.27795), whose
+   GitHub repository was empty on 2026-12-18, and the paper calls the sonar-camera pairs "temporally
+   synchronized but not spatially registered" (no reliable extrinsic calibration yet).
 4. A pipeline 2 report in the same format as the pipeline 1 PDF (curves, per-seed tables, conclusions).
