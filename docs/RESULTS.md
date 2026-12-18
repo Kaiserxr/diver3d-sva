@@ -10,14 +10,14 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-17 (augmentation + EMA: Utonia-tiny 0.577 ± 0.044, 3 seeds).
+Last updated: 2026-12-18 (augmentation + EMA for 4 encoders, 3 seeds each; Sonata running).
 
 ## Headline
 
 | Pipeline | Best model | AP3D@0.35 |
 |---|---|---|
 | 1: encoder -> BEV backbone -> 2D CenterHead | Dense Run A (dense conv, bf16) | 0.349 ± 0.013 (3 seeds) |
-| 2: encoder -> CenterHead3D, no BEV backbone | pretrained Utonia-small / PTv3-nuScenes / Utonia-tiny | 0.434 / 0.430 / 0.418 (3 seeds each, tied) |
+| 2: encoder -> CenterHead3D, no BEV backbone | pretrained Utonia-tiny / Utonia-small, augmentation + EMA | 0.577 ± 0.044 / 0.569 ± 0.011 (3 seeds each, tied) |
 
 ## Pipeline 1 (BEV pipeline), 3 seeds, LR 1e-3
 
@@ -183,6 +183,28 @@ Utonia-tiny pre runs of the same seeds:
 centre 0.558, off 0.528, recall 0.748 (0.607), precision 0.618 (0.566); cut 0.1 0.600 ± 0.045.
 Per seed AP3D@0.50 0.131 / 0.103 / 0.107. Seed 666 was the lucky one: the real gain is ~+0.16, not
 +0.22, but it is positive on every seed and ~4x the larger seed std.
+
+### Encoder comparison with augmentation + EMA (2026-12-18, queue_aug_all.sh), LR 2e-4, 3 seeds
+
+Same recipe for every encoder. Main columns at cut-off 0.3. Sonata is still running.
+
+| encoder (pretrained) | AP3D@0.35 | without aug + EMA | gain | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | cut 0.1 | h |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Utonia-tiny (9.3M) | **0.577 ± 0.044** | 0.418 | +0.158 | 0.114 ± 0.015 | 0.572 | 0.349 | 0.567 | 0.558 | 0.528 | 0.748 | 0.618 | 0.600 ± 0.045 | 3.0 |
+| Utonia-small (37M) | **0.569 ± 0.011** | 0.434 | +0.135 | 0.109 ± 0.006 | 0.568 | 0.313 | 0.552 | 0.541 | 0.518 | 0.756 | 0.608 | 0.590 ± 0.009 | 3.6 |
+| PTv3-nuScenes (46M) | 0.544 ± 0.017 | 0.430 | +0.113 | 0.110 ± 0.011 | 0.558 | 0.320 | 0.533 | 0.565 | 0.465 | 0.711 | 0.618 | 0.575 ± 0.017 | 3.9 |
+| LitePT-S (12.7M) | 0.519 ± 0.008 | 0.379 | +0.140 | 0.088 ± 0.005 | 0.542 | 0.266 | 0.520 | 0.529 | 0.465 | 0.693 | 0.614 | 0.558 ± 0.009 | 2.7 |
+| Sonata (108M) | running | 0.417 | | | | | | | | | | | |
+
+Per seed (666 / 1234 / 2024): Utonia-tiny 0.628 / 0.550 / 0.553; Utonia-small 0.582 / 0.563 / 0.562;
+PTv3-nuScenes 0.561 / 0.544 / 0.526; LitePT-S 0.515 / 0.515 / 0.528.
+
+- The recipe helps every encoder on every seed (+0.11 to +0.16 on average).
+- Utonia-tiny and Utonia-small are tied: tiny leads only through seed 666 (+0.046), small is ahead on
+  the other two (0.013 and 0.009).
+- Both Utonias beat PTv3-nuScenes on all 3 seeds, but by little (small +0.019 to +0.036, tiny +0.006 to
+  +0.067). Without augmentation these three were tied.
+- LitePT-S stays last (level with PTv3-nuScenes on seed 2024 only).
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
