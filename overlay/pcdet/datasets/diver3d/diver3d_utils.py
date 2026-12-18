@@ -1,5 +1,5 @@
 """
-Box conversions between Diver3D (full SO(3)) and OpenPCDet (yaw-only). numpy only.
+Box conversions between Diver3D (full SO(3)) and OpenPCDet (yaw-only, or yaw box + full rotation). numpy only.
 
 OpenPCDet box: (x, y, z, dx, dy, dz, heading), z = box centre, dz vertical.
 Diver3D box:   centre, dimensions (length, width, height) along R = [ex ey ez], quaternion (w, x, y, z).
@@ -37,6 +37,59 @@ def so3_to_yaw_box(center, dimensions, quaternion):
     lo, hi = local.min(0), local.max(0)
     ctr = Rz @ ((lo + hi) / 2)
     return np.array([*ctr, *(hi - lo), yaw], dtype=np.float32)
+
+
+# ---- full-rotation boxes (DATA_CONFIG.SO3_BOXES, for CenterHead3D with SO3: True) ----
+# gt row: yaw box (7) | 2 zeros | length, width, height (3) | ez (3) | ex (3)
+# The yaw box still goes through OpenPCDet's augmentation, range mask and NMS, and draws the heatmap.
+# The 2 zeros sit where OpenPCDet expects a velocity, which its augmentations rotate and flip; they
+# leave later columns alone, so ez / ex are augmented by augment_so3_rows afterwards.
+# The yaw box encloses a symmetric box, so both have the same centre.
+SO3_COLS = 18
+
+
+def so3_gt_row(center, dimensions, quaternion):
+    R = quat_to_rotmat(quaternion)
+    return np.array([*so3_to_yaw_box(center, dimensions, quaternion), 0, 0, *dimensions, *R[:, 2], *R[:, 0]],
+                    dtype=np.float32)
+
+
+def augment_so3_rows(boxes, flip=False, rot=0.0):
+    """Apply the frame's left-right mirror (y -> -y), then its yaw rotation, to ez and ex. In place.
+
+    A mirrored diver is still a right-handed box if its left and right swap: ez and ex are mirrored,
+    and ey = ez x ex then comes out as minus the mirrored ey (extents unchanged).
+    """
+    c, s = np.cos(rot), np.sin(rot)
+    Rz = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    for a in (12, 15):
+        v = boxes[:, a:a + 3].astype(np.float64)
+        if flip:
+            v[:, 1] *= -1
+        boxes[:, a:a + 3] = v @ Rz.T
+    return boxes
+
+
+def rotmat_to_quat(R):
+    """3x3 rotation -> (w, x, y, z), w >= 0 (largest-component method, safe at 180 deg)."""
+    m = np.asarray(R, dtype=np.float64)
+    K = np.array([
+        [m[0, 0] + m[1, 1] + m[2, 2], m[2, 1] - m[1, 2], m[0, 2] - m[2, 0], m[1, 0] - m[0, 1]],
+        [m[2, 1] - m[1, 2], m[0, 0] - m[1, 1] - m[2, 2], m[0, 1] + m[1, 0], m[0, 2] + m[2, 0]],
+        [m[0, 2] - m[2, 0], m[0, 1] + m[1, 0], m[1, 1] - m[0, 0] - m[2, 2], m[1, 2] + m[2, 1]],
+        [m[1, 0] - m[0, 1], m[0, 2] + m[2, 0], m[1, 2] + m[2, 1], m[2, 2] - m[0, 0] - m[1, 1]]])
+    q = np.linalg.eigh(K)[1][:, -1]
+    return q if q[0] >= 0 else -q
+
+
+def so3_box_to_record(box, score):
+    """CenterHead3D SO3 prediction (yaw box 7 | l, w, h | R row-major 9) -> submission record."""
+    return {
+        "center": [float(v) for v in box[:3]],
+        "dimensions": [float(v) for v in box[7:10]],
+        "quaternion": [float(v) for v in rotmat_to_quat(np.asarray(box[10:19]).reshape(3, 3))],
+        "score": float(score),
+    }
 
 
 def yaw_box_to_record(box, score):

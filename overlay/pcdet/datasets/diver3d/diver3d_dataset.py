@@ -5,7 +5,8 @@ from pathlib import Path
 import numpy as np
 
 from ..dataset import DatasetTemplate
-from .diver3d_utils import so3_to_yaw_box, yaw_box_to_record
+from .diver3d_utils import (SO3_COLS, augment_so3_rows, so3_box_to_record, so3_gt_row, so3_to_yaw_box,
+                            yaw_box_to_record)
 
 
 class Diver3DDataset(DatasetTemplate):
@@ -18,6 +19,9 @@ class Diver3DDataset(DatasetTemplate):
         self.split = self.dataset_cfg.DATA_SPLIT[self.mode]
         self.src_features = self.dataset_cfg.POINT_FEATURE_ENCODING.src_feature_list
         self.intensity_scale = self.dataset_cfg.get('INTENSITY_SCALE', 1.0)
+        self.so3 = bool(self.dataset_cfg.get('SO3_BOXES', False))     # labels keep the full rotation
+        if self.so3:
+            self._check_so3_augmentations()
 
         self.gt_path = self.root_path / 'annotations' / f'gt_{self.split}.json'
         if self.gt_path.exists():
@@ -34,6 +38,18 @@ class Diver3DDataset(DatasetTemplate):
         self.tokens = self.tokens[::step]
         if self.logger is not None:
             self.logger.info(f'Diver3D {self.split} ({self.mode}): {len(self.tokens)} frames')
+
+    def _check_so3_augmentations(self):
+        """augment_so3_rows only knows: mirror along x, then yaw rotation, then translation."""
+        allowed = ['random_world_flip', 'random_world_rotation', 'random_world_translation']
+        aug = self.dataset_cfg.get('DATA_AUGMENTOR', None)
+        cfgs = [] if aug is None else [a for a in aug.AUG_CONFIG_LIST if a.NAME not in aug.DISABLE_AUG_LIST]
+        names = [a.NAME for a in cfgs]
+        assert all(n in allowed for n in names) and names == sorted(set(names), key=allowed.index), \
+            f'SO3_BOXES supports {allowed}, once each and in this order; got {names}'
+        for a in cfgs:
+            if a.NAME == 'random_world_flip':
+                assert list(a.ALONG_AXIS_LIST) == ['x'], 'SO3_BOXES supports the flip along x only'
 
     def __len__(self):
         if self._merge_all_iters_to_one_epoch:
@@ -55,17 +71,22 @@ class Diver3DDataset(DatasetTemplate):
         token = self.tokens[index]
         input_dict = {'points': self.get_points(token), 'frame_id': token}
         if self.gt is not None:
-            boxes = [so3_to_yaw_box(b['center'], b['dimensions'], b['quaternion']) for b in self.gt[token]]
-            input_dict['gt_boxes'] = np.array(boxes, dtype=np.float32).reshape(-1, 7)
+            make = so3_gt_row if self.so3 else so3_to_yaw_box
+            boxes = [make(b['center'], b['dimensions'], b['quaternion']) for b in self.gt[token]]
+            input_dict['gt_boxes'] = np.array(boxes, dtype=np.float32).reshape(-1, SO3_COLS if self.so3 else 7)
             input_dict['gt_names'] = np.array([self.class_names[0]] * len(boxes))
-        return self.prepare_data(data_dict=input_dict)
+        out = self.prepare_data(data_dict=input_dict)
+        if self.so3 and 'gt_boxes' in out:
+            # pop, so a frame that prepare_data replaced (through another __getitem__) is not augmented twice
+            augment_so3_rows(out['gt_boxes'], flip=bool(out.pop('flip_x', False)), rot=float(out.pop('noise_rot', 0.0)))
+        return out
 
     def evaluation(self, det_annos, class_names, **kwargs):
         results = {}
         for anno in det_annos:
             order = np.argsort(-anno['score'])[:100]
-            results[anno['frame_id']] = [yaw_box_to_record(anno['boxes_lidar'][k], anno['score'][k])
-                                         for k in order]
+            record = so3_box_to_record if anno['boxes_lidar'].shape[1] > 7 else yaw_box_to_record
+            results[anno['frame_id']] = [record(anno['boxes_lidar'][k], anno['score'][k]) for k in order]
         output_path = Path(kwargs.get('output_path', '.'))
         output_path.mkdir(parents=True, exist_ok=True)
         pred_file = output_path / f'diver3d_{self.split}_pred.json'

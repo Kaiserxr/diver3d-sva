@@ -24,6 +24,15 @@ Loss: CenterNet focal loss on the heatmap + L1 on the regression (code_weights p
 Decoding: sigmoid heatmap, keep 3D local maxima (3^3 max pool), top MAX_OBJ_PER_SAMPLE peaks
       above SCORE_THRESH, read the regression there, then the usual rotated NMS.
 
+SO3: True (with DATA_CONFIG.SO3_BOXES: True) predicts the diver's real tilted box instead of the
+upright yaw-only box around it. Only the regression changes; heatmap, centre and NMS are the same:
+    dim     log of (length, width, height) along the body axes ex, ey, ez
+    rot     6 numbers: ez (feet -> head), then ex (chest normal). Decoded by Gram-Schmidt, ez first:
+            b3 = ez / |ez|, b1 = ex made perpendicular to b3 and normalised, b2 = b3 x b1
+    loss    L1 as before. Turning the box 180 deg about ez gives the same box, and the scorer counts
+            both as correct, so ex is compared with the nearer of +ex and -ex
+    output  pred_boxes (N, 19): enclosing yaw box (7, used by NMS) | l, w, h | R = [ex ey ez] row-major
+
 Config keys: as CenterHead (SHARED_CONV_CHANNEL, NUM_HM_CONV, SEPARATE_HEAD_CFG, TARGET_ASSIGNER_CONFIG,
              LOSS_CONFIG, POST_PROCESSING) plus TARGET_ASSIGNER_CONFIG.MIN_RADIUS_Z (1) and
              HM_INIT_BIAS (-4.6: initial heatmap probability 0.01; CenterPoint's 2D value is -2.19).
@@ -98,6 +107,27 @@ def gather_5d(feat, ind):
     return f.gather(1, ind[:, :, None].expand(-1, -1, C))
 
 
+def rot6d_to_matrix(a):
+    """(..., 6) = raw ez, raw ex -> rotation matrix (..., 3, 3) with columns ex, ey, ez."""
+    ez = F.normalize(a[..., :3], dim=-1, eps=1e-6)
+    ex = a[..., 3:] - (a[..., 3:] * ez).sum(-1, keepdim=True) * ez
+    ex = F.normalize(ex, dim=-1, eps=1e-6)
+    return torch.stack([ex, torch.cross(ez, ex, dim=-1), ez], -1)
+
+
+def enclosing_yaw_boxes(center, lwh, R):
+    """Upright box around each tilted box, as diver3d_utils.so3_to_yaw_box: (..., 7)."""
+    s = torch.tensor([[a, b, c] for a in (-.5, .5) for b in (-.5, .5) for c in (-.5, .5)],
+                     dtype=lwh.dtype, device=lwh.device)
+    rel = (s * lwh[..., None, :]) @ R.transpose(-1, -2)            # (..., 8, 3) corners around the centre
+    xx, yy, xy = (rel[..., 0] ** 2).sum(-1), (rel[..., 1] ** 2).sum(-1), (rel[..., 0] * rel[..., 1]).sum(-1)
+    yaw = 0.5 * torch.atan2(2 * xy, xx - yy)                       # main horizontal direction of the corners
+    c, n = torch.cos(yaw)[..., None], torch.sin(yaw)[..., None]
+    u, v = rel[..., 0] * c + rel[..., 1] * n, -rel[..., 0] * n + rel[..., 1] * c
+    half = torch.stack([u.amax(-1), v.amax(-1), rel[..., 2].amax(-1)], -1)     # symmetric about the centre
+    return torch.cat([center, 2 * half, yaw[..., None]], -1)
+
+
 class CenterHead3D(nn.Module):
     def __init__(self, model_cfg, input_channels, num_class, class_names, grid_size, point_cloud_range, voxel_size,
                  predict_boxes_when_training=False, **kwargs):
@@ -119,6 +149,10 @@ class CenterHead3D(nn.Module):
         self.head_order = list(model_cfg.SEPARATE_HEAD_CFG.HEAD_ORDER)
         assert self.head_order == ['center', 'dim', 'rot'], self.head_order
         head_dict = copy.deepcopy(model_cfg.SEPARATE_HEAD_CFG.HEAD_DICT)
+        self.so3 = bool(model_cfg.get('SO3', False))
+        self.code_size = 12 if self.so3 else 8                     # offset 3, log size 3, rotation 6 or 2
+        assert head_dict['rot']['out_channels'] == self.code_size - 6, 'rot: 6 channels with SO3, else 2'
+        assert len(model_cfg.LOSS_CONFIG.LOSS_WEIGHTS['code_weights']) == self.code_size
         head_dict['hm'] = dict(out_channels=num_class, num_conv=model_cfg.NUM_HM_CONV)
         # heatmap prior: CenterPoint's -2.19 (p = 0.1 everywhere) is for 2D maps. The 3D grid has ~40x more
         # cells than the old 60 x 50 BEV map, so p = 0.1 makes the negative focal loss start ~40x larger and
@@ -129,7 +163,10 @@ class CenterHead3D(nn.Module):
 
     # ---------------------------------------------------------------- targets
     def assign_targets(self, gt_boxes):
-        """gt_boxes (B, M, 8): x, y, z, dx, dy, dz, yaw, class (1-based; 0 rows are padding)."""
+        """gt_boxes (B, M, 8): x, y, z, dx, dy, dz, yaw, class (1-based; 0 rows are padding).
+        SO3: (B, M, 19): the same 7, 2 unused, l, w, h, ez (3), ex (3), class."""
+        assert gt_boxes.shape[-1] == (19 if self.so3 else 8), \
+            f'DENSE_HEAD.SO3 and DATA_CONFIG.SO3_BOXES must match (gt_boxes has {gt_boxes.shape[-1]} columns)'
         tcfg = self.model_cfg.TARGET_ASSIGNER_CONFIG
         nx, ny, nz = self.grid
         vx, vy, vz = self.voxel_size
@@ -138,14 +175,15 @@ class CenterHead3D(nn.Module):
         B = gt_boxes.shape[0]
         gt = gt_boxes.detach().cpu().float()
         heat = torch.zeros(B, self.num_class, nz, ny, nx)
-        boxes = torch.zeros(B, M, 8)
+        boxes = torch.zeros(B, M, self.code_size)
         inds = torch.zeros(B, M, dtype=torch.long)
         masks = torch.zeros(B, M, dtype=torch.long)
         for b in range(B):
             g = gt[b]
             g = g[(g[:, 3] > 0) & (g[:, 4] > 0) & (g[:, 5] > 0)]
             for m in range(min(M, g.shape[0])):
-                x, y, z, dx, dy, dz, yaw, cls = g[m].tolist()
+                row = g[m].tolist()
+                (x, y, z, dx, dy, dz, yaw), cls = row[:7], row[-1]
                 cx = min(max((x - x0) / vx, 0.0), nx - 0.5)
                 cy = min(max((y - y0) / vy, 0.0), ny - 0.5)
                 cz = min(max((z - z0) / vz, 0.0), nz - 0.5)
@@ -157,8 +195,8 @@ class CenterHead3D(nn.Module):
                 draw_gaussian_3d(heat[b, int(cls) - 1], (k, j, i), (rz, rxy, rxy))
                 inds[b, m] = (k * ny + j) * nx + i
                 masks[b, m] = 1
-                boxes[b, m] = torch.tensor([cx - i, cy - j, cz - k, np.log(dx), np.log(dy), np.log(dz),
-                                            np.cos(yaw), np.sin(yaw)])
+                size, rot = (row[9:12], row[12:18]) if self.so3 else ((dx, dy, dz), (np.cos(yaw), np.sin(yaw)))
+                boxes[b, m] = torch.tensor([cx - i, cy - j, cz - k, *np.log(size), *rot])
         dev = gt_boxes.device
         return {'heatmap': heat.to(dev), 'boxes': boxes.to(dev), 'inds': inds.to(dev), 'masks': masks.to(dev)}
 
@@ -168,8 +206,13 @@ class CenterHead3D(nn.Module):
         w = self.model_cfg.LOSS_CONFIG.LOSS_WEIGHTS
         hm = torch.clamp(p['hm'].float().sigmoid(), min=1e-4, max=1 - 1e-4)
         hm_loss = self.hm_loss_func(hm, t['heatmap']) * w['cls_weight']
-        pred = torch.cat([p[n] for n in self.head_order], 1).float()     # (B, 8, Z, Y, X)
-        reg = loss_utils._reg_loss(gather_5d(pred, t['inds']), t['boxes'], t['masks'])   # (8,)
+        pred = torch.cat([p[n] for n in self.head_order], 1).float()     # (B, code_size, Z, Y, X)
+        pred, gt = gather_5d(pred, t['inds']), t['boxes']
+        if self.so3:                                                # ex or -ex, whichever is nearer
+            ex, px = gt[..., 9:12], pred[..., 9:12].detach()
+            flip = (px + ex).abs().sum(-1, keepdim=True) < (px - ex).abs().sum(-1, keepdim=True)
+            gt = torch.cat([gt[..., :9], torch.where(flip, -ex, ex)], -1)
+        reg = loss_utils._reg_loss(pred, gt, t['masks'])            # (code_size,)
         loc_loss = (reg * reg.new_tensor(w['code_weights'])).sum() * w['loc_weight']
         loss = hm_loss + loc_loss
         tb = {'hm_loss_head_0': hm_loss.item(), 'loc_loss_head_0': loc_loss.item(), 'rpn_loss': loss.item()}
@@ -196,8 +239,12 @@ class CenterHead3D(nn.Module):
         x = (i + off[..., 0]) * vx + x0
         y = (j + off[..., 1]) * vy + y0
         z = (k + off[..., 2]) * vz + z0
-        yaw = torch.atan2(rot[..., 1], rot[..., 0])
-        box = torch.cat([x[..., None], y[..., None], z[..., None], dim, yaw[..., None]], -1)   # (B, n, 7)
+        if self.so3:
+            centre, R = torch.stack([x, y, z], -1), rot6d_to_matrix(rot)
+            box = torch.cat([enclosing_yaw_boxes(centre, dim, R), dim, R.flatten(-2)], -1)     # (B, n, 19)
+        else:
+            yaw = torch.atan2(rot[..., 1], rot[..., 0])
+            box = torch.cat([x[..., None], y[..., None], z[..., None], dim, yaw[..., None]], -1)   # (B, n, 7)
 
         lim = box.new_tensor(pcfg.POST_CENTER_LIMIT_RANGE)
         keep = (box[..., :3] >= lim[:3]).all(-1) & (box[..., :3] <= lim[3:]).all(-1) & (scores > pcfg.SCORE_THRESH)
