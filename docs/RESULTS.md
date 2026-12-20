@@ -234,10 +234,25 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   Divers are found equally well from above, position and size are better, but the predicted lean (TILT) is
   worse than simply assuming upright. So the rotation is the weak part. The sanity check memorised 105
   training frames to 2.0 deg (SDS 0.983, AP3D@0.35 0.99): the head can represent rotation; it does not generalise.
-- Suspected cause (not confirmed): posture differs between the splits. Axis within 30 deg of upright: 23% of
-  train divers, 63% of val. Axis 60-120 deg from upright (lying flat): 61% of train, 21% of val.
-- Next: scripts/rotation_errors.py (CPU, saved predictions) gives rotation errors per posture and the
-  detection rate the boxes would have with the true rotation. Checked on synthetic predictions.
+- Per posture (scripts/rotation_errors.py, epochs 6-12, cut-off 0.3, matched by BEV IoU >= 0.35; found 3D =
+  share of all divers whose matched box has 3D IoU >= 0.35; lean = median angle from vertical):
+
+  | posture | divers (7 epochs) | found BEV yaw / 6D | found 3D yaw / 6D | 6D with true rotation | true lean | 6D lean | 6D head/feet swapped |
+  |---|---|---|---|---|---|---|---|
+  | upright (< 30 deg) | 8267 | 0.92 / 0.91 | **0.83** / 0.64 | 0.68 | 0 | 34 | 28% |
+  | tilted (30-60) | 2135 | 0.88 / 0.88 | 0.72 / **0.81** | 0.82 | 44 | 56 | 1% |
+  | flat (>= 60) | 2751 | 0.84 / 0.85 | 0.62 / **0.68** | 0.70 | 80 | 81 | 3% |
+  | all | 13153 | 0.90 / 0.89 | **0.77** / 0.67 | 0.70 | 12 | 47 | 19% |
+
+  The 6D head beats yaw-only on tilted and flat divers; the whole loss is on upright ones, which it tips over.
+  Giving its boxes the true rotation recovers little (0.64 -> 0.68), so for upright divers size or position is wrong
+  too: it misreads the posture as a whole, not just the angle.
+- Likely cause: posture differs between the splits. Upright: 23% of train divers, 63% of val; flat: 61% of train,
+  21% of val (so val also flatters yaw-only). A lean of exactly 0 is labelled on 31% of val and 11% of train
+  divers, mostly whole scenes (val 0048, 0000; train 0063, 0067). Photos of 18 such frames show divers really
+  standing or kneeling, often beside a calibration board, so these are not label errors.
+- Candidate fix (not built): balance postures in training (show upright divers more often; equal shares, not
+  val's mix), then small tilt augmentation as APC does.
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
