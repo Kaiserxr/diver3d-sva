@@ -101,3 +101,33 @@ def yaw_box_to_record(box, score):
         "quaternion": [float(np.cos(yaw / 2)), 0.0, 0.0, float(np.sin(yaw / 2))],
         "score": float(score),
     }
+
+
+def posture_of(quaternion):
+    """0 upright (< 30 deg), 1 tilted (30-60), 2 flat (>= 60): body axis vs vertical, head/feet ignored
+    (same bands as scripts/failure_stats.py)."""
+    w, x, y, z = np.asarray(quaternion, dtype=np.float64) / np.linalg.norm(quaternion)
+    cos = min(1.0, abs(1.0 - 2.0 * (x * x + y * y)))               # |R[2, 2]|
+    tilt = np.degrees(np.arccos(cos))
+    return 0 if tilt < 30 else 1 if tilt < 60 else 2
+
+
+def balanced_frame_probs(postures, iters=200):
+    """postures: per frame, the list of posture ids of its divers -> probability of drawing each frame, such
+    that upright, tilted and flat divers are shown equally often. Frames without divers get 0 (training
+    never uses them anyway). A frame weighs the mean of its divers' posture weights; those three weights
+    are adjusted until the shares are equal (frames with several divers mix postures)."""
+    count = np.array([[sum(p == k for p in f) for k in range(3)] for f in postures], dtype=np.float64)
+    n = count.sum(1)
+    present = count.sum(0) > 0
+    mix = count / np.maximum(n, 1)[:, None]
+    a = present.astype(np.float64)
+    for _ in range(iters):
+        prob = mix @ a
+        prob /= prob.sum()
+        share = prob @ count
+        share /= share.sum()
+        a[present] *= (1.0 / present.sum()) / share[present]
+        a /= a.max()
+    prob = mix @ a
+    return prob / prob.sum()
