@@ -251,8 +251,13 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   21% of val (so val also flatters yaw-only). A lean of exactly 0 is labelled on 31% of val and 11% of train
   divers, mostly whole scenes (val 0048, 0000; train 0063, 0067). Photos of 18 such frames show divers really
   standing or kneeling, often beside a calibration board, so these are not label errors.
-- Candidate fix (not built): balance postures in training (show upright divers more often; equal shares, not
-  val's mix), then small tilt augmentation as APC does.
+- Fix to test, READY (2026-12-20): scripts/queue_bal.sh, DATA_CONFIG.BALANCE_POSTURE, seed 666, ~7 h: Utonia-small with
+  the 6D head and with the yaw-only head, each against its unbalanced run. Training frames are drawn at random
+  so upright / tilted / flat divers get equal shares (equal, not val's mix); epoch length unchanged.
+  Checked locally on the real labels: shares 23.5 / 15.5 / 61.0 -> 33 / 33 / 33 %, no empty frames, a new
+  draw every epoch, ~9,800 distinct frames per epoch and 15,300 of 15,305 over 12 epochs, most repeated frame
+  3.4x per epoch; val and existing configs unchanged. Not tested: a real GPU run. If it helps: SEEDS="1234 2024".
+  Small tilt augmentation as APC does is the next idea after this.
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 

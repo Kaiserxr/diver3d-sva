@@ -3,10 +3,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from torch.utils.data import get_worker_info
 
 from ..dataset import DatasetTemplate
-from .diver3d_utils import (SO3_COLS, augment_so3_rows, so3_box_to_record, so3_gt_row, so3_to_yaw_box,
-                            yaw_box_to_record)
+from .diver3d_utils import (SO3_COLS, augment_so3_rows, balanced_frame_probs, posture_of, so3_box_to_record,
+                            so3_gt_row, so3_to_yaw_box, yaw_box_to_record)
 
 
 class Diver3DDataset(DatasetTemplate):
@@ -39,6 +40,19 @@ class Diver3DDataset(DatasetTemplate):
         if self.logger is not None:
             self.logger.info(f'Diver3D {self.split} ({self.mode}): {len(self.tokens)} frames')
 
+        # BALANCE_POSTURE: an epoch has as many frames as before, but they are drawn at random so that upright,
+        # tilted and flat divers are shown equally often (train has 23 / 16 / 61 %). Training only.
+        self.frame_cdf = self._draw_rng = None
+        if training and self.dataset_cfg.get('BALANCE_POSTURE', False):
+            post = [[posture_of(b['quaternion']) for b in self.gt[t]] for t in self.tokens]
+            probs = balanced_frame_probs(post)
+            self.frame_cdf = np.cumsum(probs)
+            if self.logger is not None:
+                raw = np.bincount([p for f in post for p in f], minlength=3)
+                new = np.array([sum(q * f.count(k) for q, f in zip(probs, post)) for k in range(3)])
+                self.logger.info(f'BALANCE_POSTURE: upright / tilted / flat divers {np.round(raw / raw.sum(), 3)} -> '
+                                 f'{np.round(new / new.sum(), 3)}; most repeated frame {probs.max() * len(probs):.1f}x per epoch')
+
     def _check_so3_augmentations(self):
         """augment_so3_rows only knows: mirror along x, then yaw rotation, then translation."""
         allowed = ['random_world_flip', 'random_world_rotation', 'random_world_translation']
@@ -50,6 +64,14 @@ class Diver3DDataset(DatasetTemplate):
         for a in cfgs:
             if a.NAME == 'random_world_flip':
                 assert list(a.ALONG_AXIS_LIST) == ['x'], 'SO3_BOXES supports the flip along x only'
+
+    def _draw_frame(self):
+        """Random frame index from the balanced distribution. OpenPCDet seeds np.random the same way in every
+        epoch, which would repeat the same frames, so this uses PyTorch's own worker seed (new every epoch)."""
+        if self._draw_rng is None:
+            info = get_worker_info()
+            self._draw_rng = np.random.default_rng(np.random.randint(2 ** 31) if info is None else info.seed)
+        return min(int(np.searchsorted(self.frame_cdf, self._draw_rng.random(), side='right')), len(self.tokens) - 1)
 
     def __len__(self):
         if self._merge_all_iters_to_one_epoch:
@@ -68,6 +90,8 @@ class Diver3DDataset(DatasetTemplate):
     def __getitem__(self, index):
         if self._merge_all_iters_to_one_epoch:
             index = index % len(self.tokens)
+        if self.frame_cdf is not None:
+            index = self._draw_frame()
         token = self.tokens[index]
         input_dict = {'points': self.get_points(token), 'frame_id': token}
         if self.gt is not None:
