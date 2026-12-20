@@ -223,7 +223,21 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
 - Not explained by the tilted box being tighter: on 400 val divers with simulated centre (0-0.35 m), size
   (10%) and rotation (0-45 deg) errors, the tilted box passed IoU 0.35 more often than the yaw-only box at
   every error level (e.g. 0.25 m and 20 deg: 91% vs 75%). So the head must be making larger errors, or a bug
-  remains. Next: compare ATE, ASE, AOE3D and TILT of the two runs.
+  remains.
+- Error breakdown (official scorer, last evaluated epoch, cut-off 0.1; errors are means over 3D matches only):
+
+  | head | AP3D@0.35 | APBEV@0.35 | ATE m | ASE | AOE3D deg | TILT deg |
+  |---|---|---|---|---|---|---|
+  | yaw-only | 0.590 | 0.795 | 0.200 | 0.457 | 54.3 | 25.6 |
+  | 6D rotation | 0.472 | 0.799 | 0.185 | 0.335 | 49.0 | 32.7 |
+
+  Divers are found equally well from above, position and size are better, but the predicted lean (TILT) is
+  worse than simply assuming upright. So the rotation is the weak part. The sanity check memorised 105
+  training frames to 2.0 deg (SDS 0.983, AP3D@0.35 0.99): the head can represent rotation; it does not generalise.
+- Suspected cause (not confirmed): posture differs between the splits. Axis within 30 deg of upright: 23% of
+  train divers, 63% of val. Axis 60-120 deg from upright (lying flat): 61% of train, 21% of val.
+- Next: scripts/rotation_errors.py (CPU, saved predictions) gives rotation errors per posture and the
+  detection rate the boxes would have with the true rotation. Checked on synthetic predictions.
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
