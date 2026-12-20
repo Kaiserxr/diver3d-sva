@@ -10,14 +10,14 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-18 (augmentation + EMA for 4 encoders, 3 seeds each; Sonata running).
+Last updated: 2026-12-20 (Sonata with augmentation + EMA, 3 seeds; first 6D rotation head run).
 
 ## Headline
 
 | Pipeline | Best model | AP3D@0.35 |
 |---|---|---|
 | 1: encoder -> BEV backbone -> 2D CenterHead | Dense Run A (dense conv, bf16) | 0.349 ± 0.013 (3 seeds) |
-| 2: encoder -> CenterHead3D, no BEV backbone | pretrained Utonia-tiny / Utonia-small, augmentation + EMA | 0.577 ± 0.044 / 0.569 ± 0.011 (3 seeds each, tied) |
+| 2: encoder -> CenterHead3D, no BEV backbone | pretrained Utonia-tiny / Sonata / Utonia-small, augmentation + EMA | 0.577 ± 0.044 / 0.576 ± 0.014 / 0.569 ± 0.011 (3 seeds each, tied) |
 
 ## Pipeline 1 (BEV pipeline), 3 seeds, LR 1e-3
 
@@ -186,7 +186,7 @@ Per seed AP3D@0.50 0.131 / 0.103 / 0.107. Seed 666 was the lucky one: the real g
 
 ### Encoder comparison with augmentation + EMA (2026-12-18, queue_aug_all.sh), LR 2e-4, 3 seeds
 
-Same recipe for every encoder. Main columns at cut-off 0.3. Sonata is still running.
+Same recipe for every encoder. Main columns at cut-off 0.3. Sonata finished 2026-12-19.
 
 | encoder (pretrained) | AP3D@0.35 | without aug + EMA | gain | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | cut 0.1 | h |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -194,10 +194,10 @@ Same recipe for every encoder. Main columns at cut-off 0.3. Sonata is still runn
 | Utonia-small (37M) | **0.569 ± 0.011** | 0.434 | +0.135 | 0.109 ± 0.006 | 0.568 | 0.313 | 0.552 | 0.541 | 0.518 | 0.756 | 0.608 | 0.590 ± 0.009 | 3.6 |
 | PTv3-nuScenes (46M) | 0.544 ± 0.017 | 0.430 | +0.113 | 0.110 ± 0.011 | 0.558 | 0.320 | 0.533 | 0.565 | 0.465 | 0.711 | 0.618 | 0.575 ± 0.017 | 3.9 |
 | LitePT-S (12.7M) | 0.519 ± 0.008 | 0.379 | +0.140 | 0.088 ± 0.005 | 0.542 | 0.266 | 0.520 | 0.529 | 0.465 | 0.693 | 0.614 | 0.558 ± 0.009 | 2.7 |
-| Sonata (108M) | running | 0.417 | | | | | | | | | | | |
+| Sonata (108M) | **0.576 ± 0.014** | 0.417 | +0.159 | **0.134 ± 0.014** | 0.572 | 0.304 | 0.559 | 0.574 | 0.512 | 0.762 | 0.623 | 0.607 ± 0.014 | 10.0 |
 
 Per seed (666 / 1234 / 2024): Utonia-tiny 0.628 / 0.550 / 0.553; Utonia-small 0.582 / 0.563 / 0.562;
-PTv3-nuScenes 0.561 / 0.544 / 0.526; LitePT-S 0.515 / 0.515 / 0.528.
+PTv3-nuScenes 0.561 / 0.544 / 0.526; LitePT-S 0.515 / 0.515 / 0.528; Sonata 0.589 / 0.578 / 0.560.
 
 - The recipe helps every encoder on every seed (+0.11 to +0.16 on average).
 - Utonia-tiny and Utonia-small are tied: tiny leads only through seed 666 (+0.046), small is ahead on
@@ -205,6 +205,25 @@ PTv3-nuScenes 0.561 / 0.544 / 0.526; LitePT-S 0.515 / 0.515 / 0.528.
 - Both Utonias beat PTv3-nuScenes on all 3 seeds, but by little (small +0.019 to +0.036, tiny +0.006 to
   +0.067). Without augmentation these three were tied.
 - LitePT-S stays last (level with PTv3-nuScenes on seed 2024 only).
+- Sonata ties with both Utonias at AP3D@0.35 and SDS (vs Utonia-small per seed: +0.007 / +0.015 / -0.002),
+  but is better at AP3D@0.50 on all 3 seeds (0.126 / 0.151 / 0.126 vs 0.116 / 0.106 / 0.106). It costs
+  2.8x the training time and 3x the parameters, so Utonia-small stays the suggested encoder.
+
+### 6D rotation head, first run (2026-12-20, queue_rot6d.sh, PRELIMINARY: 1 of 6 runs)
+
+Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head predicts differs.
+
+| head | AP3D@0.35 | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | cut 0.1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| yaw-only (seed 666) | 0.582 | 0.116 | 0.574 | 0.288 | | | 0.540 | | | 0.600 |
+| 6D rotation (seed 666) | 0.464 | 0.118 | 0.559 | 0.163 | 0.481 | 0.596 | 0.345 | 0.679 | 0.555 | 0.480 |
+
+- Worse at AP3D@0.35 (-0.118, about 10x the yaw-only seed std), equal at AP3D@0.50, slightly lower SDS. Losses
+  are largest near the sonar and off the beam axis. Cause not known yet.
+- Not explained by the tilted box being tighter: on 400 val divers with simulated centre (0-0.35 m), size
+  (10%) and rotation (0-45 deg) errors, the tilted box passed IoU 0.35 more often than the yaw-only box at
+  every error level (e.g. 0.25 m and 20 deg: 91% vs 75%). So the head must be making larger errors, or a bug
+  remains. Next: compare ATE, ASE, AOE3D and TILT of the two runs.
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
