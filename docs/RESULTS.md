@@ -276,7 +276,20 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   Untested idea: ez (feet -> head) is a plain L1 target; when head and feet are hard to tell apart on an
   upright diver the outputs may land between "up" and "down", and Gram-Schmidt turns that into a lean. A
   sign-free axis plus a separate head-up/down score would test it. Yaw-only + balance (s666): pending.
-- Test READY (2026-12-20, no training): scripts/snap_upright.py rescores the saved 6D predictions with every box
+- RESULT of snap_upright.py (2026-12-20, 6 runs x epochs 6-12, cut-off 0.3), mean of 3 seeds:
+
+  | snap boxes leaning less than | small AP3D@0.35 | small SDS | small TILT deg | tiny AP3D@0.35 | tiny SDS | tiny TILT deg |
+  |---|---|---|---|---|---|---|
+  | none (as predicted) | 0.460 | 0.561 | 27.9 | 0.467 | 0.566 | 25.8 |
+  | 30 deg | 0.460 | 0.562 | 26.4 | 0.466 | 0.566 | 24.3 |
+  | 50 deg | 0.459 | 0.569 | 20.3 | 0.465 | 0.569 | 20.4 |
+  | 90 deg (all upright) | 0.329 | 0.499 | 20.1 | 0.322 | 0.493 | 19.9 |
+
+  Snapping fixes the lean (TILT 28 -> 20 deg, SDS +0.008) but AP3D@0.35 does not move on any seed. So the wrong
+  lean is NOT what loses the detections (agrees with "+true rot" 0.64 -> 0.68 above): the 6D head's upright
+  boxes are also wrong in size or position. Making every box upright costs 0.13: its sizes only fit its own
+  rotation. No cheap post-processing fix; yaw-only stays.
+- Test (2026-12-20, no training): scripts/snap_upright.py rescores the saved 6D predictions with every box
   leaning less than 20 / 30 / 40 / 50 / 90 deg made exactly upright (chest direction, centre, size kept). If
   AP3D@0.35 rises to ~0.57 the upright guess is the whole problem. Checked on synthetic predictions (true val
   boxes, upright ones tipped 35 deg, a third also head/feet swapped): snapping at 40 deg brings TILT 45 -> 10 deg
