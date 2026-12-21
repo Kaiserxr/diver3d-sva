@@ -209,7 +209,23 @@ PTv3-nuScenes 0.561 / 0.544 / 0.526; LitePT-S 0.515 / 0.515 / 0.528; Sonata 0.58
   but is better at AP3D@0.50 on all 3 seeds (0.126 / 0.151 / 0.126 vs 0.116 / 0.106 / 0.106). It costs
   2.8x the training time and 3x the parameters, so Utonia-small stays the suggested encoder.
 
-### 6D rotation head, first run (2026-12-20, queue_rot6d.sh, PRELIMINARY: 1 of 6 runs)
+### 6D rotation head (2026-12-20, queue_rot6d.sh, all 6 runs done) and posture balancing (queue_bal.sh)
+
+RESULT, 3 seeds each (cut-off 0.3, epochs 6-12), against the same encoder with the yaw-only head:
+
+| encoder | head | AP3D@0.35 | AP3D@0.50 | SDS | near | off | cut 0.1 |
+|---|---|---|---|---|---|---|---|
+| Utonia-small | yaw-only | **0.569+-0.011** | 0.109+-0.006 | **0.568** | 0.313 | | 0.590 |
+| Utonia-small | 6D rotation | 0.460+-0.008 | 0.116+-0.005 | 0.561+-0.006 | 0.150 | 0.348 | 0.476+-0.007 |
+| Utonia-tiny | yaw-only | **0.577+-0.044** | 0.114+-0.015 | **0.572** | 0.349 | | 0.600 |
+| Utonia-tiny | 6D rotation | 0.467+-0.014 | 0.120+-0.004 | 0.566+-0.001 | 0.163 | 0.362 | 0.486+-0.014 |
+| Utonia-small | 6D + posture balance (s666 only) | 0.410 | 0.102 | 0.536 | 0.080 | 0.286 | 0.428 |
+
+Per seed 666 / 1234 / 2024: small 6D 0.464 / 0.452 / 0.465; tiny 6D 0.452 / 0.475 / 0.476.
+The 6D head loses ~0.11 AP3D@0.35 on both encoders and every seed; AP3D@0.50 is slightly higher
+(+0.006, within noise). Posture balancing made it worse on every posture (see below). Yaw-only stays.
+
+First run in detail (seed 666):
 
 Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head predicts differs.
 
@@ -251,7 +267,16 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   21% of val (so val also flatters yaw-only). A lean of exactly 0 is labelled on 31% of val and 11% of train
   divers, mostly whole scenes (val 0048, 0000; train 0063, 0067). Photos of 18 such frames show divers really
   standing or kneeling, often beside a calibration board, so these are not label errors.
-- Fix to test, READY (2026-12-20): scripts/queue_bal.sh, DATA_CONFIG.BALANCE_POSTURE, seed 666, ~7 h: Utonia-small with
+- RESULT of the fix below (2026-12-20, seed 666): balancing HURTS. AP3D@0.35 0.464 -> 0.410, SDS 0.559 -> 0.536,
+  near 0.163 -> 0.080. Per posture (found 3D, unbalanced -> balanced): upright 0.64 -> 0.57, tilted 0.81 -> 0.74,
+  flat 0.68 -> 0.65, all 0.67 -> 0.62. Upright divers are still tipped over (median predicted lean 34 -> 37 deg,
+  head/feet swapped 28% -> 31%) with 33% upright training divers instead of 23%. So the train/val posture mix
+  is NOT the main cause. Every posture got worse, probably because the few upright/tilted frames are repeated
+  (~9,800 distinct frames per epoch instead of ~15,300). Cause of the upright failure still unknown.
+  Untested idea: ez (feet -> head) is a plain L1 target; when head and feet are hard to tell apart on an
+  upright diver the outputs may land between "up" and "down", and Gram-Schmidt turns that into a lean. A
+  sign-free axis plus a separate head-up/down score would test it. Yaw-only + balance (s666): pending.
+- Fix tested (2026-12-20): scripts/queue_bal.sh, DATA_CONFIG.BALANCE_POSTURE, seed 666, ~7 h: Utonia-small with
   the 6D head and with the yaw-only head, each against its unbalanced run. Training frames are drawn at random
   so upright / tilted / flat divers get equal shares (equal, not val's mix); epoch length unchanged.
   Checked locally on the real labels: shares 23.5 / 15.5 / 61.0 -> 33 / 33 / 33 %, no empty frames, a new
