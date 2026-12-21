@@ -276,6 +276,11 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   Untested idea: ez (feet -> head) is a plain L1 target; when head and feet are hard to tell apart on an
   upright diver the outputs may land between "up" and "down", and Gram-Schmidt turns that into a lean. A
   sign-free axis plus a separate head-up/down score would test it. Yaw-only + balance (s666): pending.
+- Test READY (2026-12-20, no training): scripts/snap_upright.py rescores the saved 6D predictions with every box
+  leaning less than 20 / 30 / 40 / 50 / 90 deg made exactly upright (chest direction, centre, size kept). If
+  AP3D@0.35 rises to ~0.57 the upright guess is the whole problem. Checked on synthetic predictions (true val
+  boxes, upright ones tipped 35 deg, a third also head/feet swapped): snapping at 40 deg brings TILT 45 -> 10 deg
+  and SDS 0.917 -> 0.981; untouched boxes stay at AP 1.0; snapping everything (90) costs flat divers (AP 0.90).
 - Fix tested (2026-12-20): scripts/queue_bal.sh, DATA_CONFIG.BALANCE_POSTURE, seed 666, ~7 h: Utonia-small with
   the 6D head and with the yaw-only head, each against its unbalanced run. Training frames are drawn at random
   so upright / tilted / flat divers get equal shares (equal, not val's mix); epoch length unchanged.
