@@ -280,6 +280,17 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   SDS 0.574 -> 0.570, near 0.288 -> 0.333, off 0.540 -> 0.512, cut 0.1 0.600 -> 0.601; recall 0.750, precision 0.614.
   Found 3D: upright 0.83 -> 0.82, tilted 0.72 -> 0.68, flat 0.62 -> 0.58, all 0.77 -> 0.75. The AP change is within
   seed noise (std 0.011), one seed only. Balancing is dropped for both heads; seeds 1234 / 2024 not run.
+- Why does 6D help SonarVoxNet and not us? OPEN (2026-12-23). Paper (arXiv 2610.01644, Table III, test split, no
+  augmentation, 2 seeds), only the head changes: sparse 0.319 -> 0.515 AP3D@0.35, 0.016 -> 0.233 AP3D@0.50; dense
+  0.328 -> 0.538, 0.020 -> 0.187. Ours (val): 0.569 -> 0.460 and 0.109 -> 0.116.
+  - Val is 63% upright, which favours yaw-only. But reweighting our "found 3D" shares to the train mix (23 / 16 / 61%)
+    gives yaw 0.68, 6D 0.69: a tie. So posture mix explains the loss, not the missing gain.
+  - Our 6D AP3D@0.50 is about half theirs, so our 6D setup itself is suspect (splits differ, so not proof).
+  - Differences: they regress ex, ey (ez derived) without symmetry folding, we ez, ex with it; BEV backbone + 2D head
+    vs our 3D head without one; LR 1e-3 for 20 epochs vs 2e-4 stopped at 12. None tested separately.
+  - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
+    with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
+    0.94 / 0.69 and 0.71 / 0.43.
 - RESULT of snap_upright.py (2026-12-20, 6 runs x epochs 6-12, cut-off 0.3), mean of 3 seeds:
 
   | snap boxes leaning less than | small AP3D@0.35 | small SDS | small TILT deg | tiny AP3D@0.35 | tiny SDS | tiny TILT deg |
