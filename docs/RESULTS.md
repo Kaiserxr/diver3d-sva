@@ -275,7 +275,11 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   (~9,800 distinct frames per epoch instead of ~15,300). Cause of the upright failure still unknown.
   Untested idea: ez (feet -> head) is a plain L1 target; when head and feet are hard to tell apart on an
   upright diver the outputs may land between "up" and "down", and Gram-Schmidt turns that into a lean. A
-  sign-free axis plus a separate head-up/down score would test it. Yaw-only + balance (s666): pending.
+  sign-free axis plus a separate head-up/down score would test it.
+- RESULT, yaw-only head + balance (2026-12-20, seed 666): no gain. AP3D@0.35 0.582 -> 0.576, AP3D@0.50 0.116 -> 0.106,
+  SDS 0.574 -> 0.570, near 0.288 -> 0.333, off 0.540 -> 0.512, cut 0.1 0.600 -> 0.601; recall 0.750, precision 0.614.
+  Found 3D: upright 0.83 -> 0.82, tilted 0.72 -> 0.68, flat 0.62 -> 0.58, all 0.77 -> 0.75. The AP change is within
+  seed noise (std 0.011), one seed only. Balancing is dropped for both heads; seeds 1234 / 2024 not run.
 - RESULT of snap_upright.py (2026-12-20, 6 runs x epochs 6-12, cut-off 0.3), mean of 3 seeds:
 
   | snap boxes leaning less than | small AP3D@0.35 | small SDS | small TILT deg | tiny AP3D@0.35 | tiny SDS | tiny TILT deg |
