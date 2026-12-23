@@ -294,9 +294,19 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     with height folded in, 24 epochs of cosine at LR 1e-3, posture-balanced copy-paste, pitch / roll +-3 deg.
   - The head's small reach does not fit the failure: its convs cover 85% of an upright val diver's points, 68% of a
     tilted one's and 51% of a flat one's (medians), yet only upright divers get worse.
-  - Next, READY: scripts/check_train_frames.sh (inference only) shows whether upright TRAINING divers are tipped too.
-    Yes = it never learned them (schedule, head); no = it does not generalise (augmentation, data). Scoring
-    part tested on perfect boxes; the GPU part is not tested.
+  - RESULT, scripts/check_train_frames.sh (2026-12-23, seed 666, epoch 12, every 10th train frame without
+    augmentation vs val; the train frames were trained on). The 6D head is NOT broken, it OVERFITS:
+
+    | found 3D (train / val) | upright | tilted | flat | all |
+    |---|---|---|---|---|
+    | yaw-only | 0.92 / 0.82 | 0.66 / 0.73 | 0.93 / 0.62 | 0.89 / 0.76 |
+    | 6D | 0.97 / 0.63 | 0.99 / 0.82 | 0.99 / 0.65 | 0.99 / 0.66 |
+
+    6D upright: predicted lean 1 deg on train, 34 on val; body-axis error 2 vs 29 deg; head/feet swapped 0% vs 33%.
+    On train 6D beats yaw-only on every posture. Labels, augmentation, loss, decoding and capacity are fine.
+  - Likely reason upright fails most: 4 of 19 train scenes (0063, 0091, 0065, 0067) hold 73% of the 4573 upright
+    train divers, so there are few different examples. This also fits why BALANCE_POSTURE failed: it repeats them.
+  - Proposed next: APC-style posture-balanced copy-paste plus small tilts, on the 6D and the yaw-only head.
   - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
     with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
     0.94 / 0.69 and 0.71 / 0.43.
