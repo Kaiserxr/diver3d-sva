@@ -288,6 +288,15 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   - Our 6D AP3D@0.50 is about half theirs, so our 6D setup itself is suspect (splits differ, so not proof).
   - Differences: they regress ex, ey (ez derived) without symmetry folding, we ez, ex with it; BEV backbone + 2D head
     vs our 3D head without one; LR 1e-3 for 20 epochs vs 2e-4 stopped at 12. None tested separately.
+  - Update after reading APC_TDC's code (commit 7d444da): it regresses ez, ex with L1 and the same +-ex folding, exactly
+    like ours, so the rotation target and loss are NOT the difference. Its single-frame model reports AOE3D 31.7 deg
+    on val; ours is 49.0 (protocols may differ). APC publishes no yaw-only comparison. What differs: 2D U-Net
+    with height folded in, 24 epochs of cosine at LR 1e-3, posture-balanced copy-paste, pitch / roll +-3 deg.
+  - The head's small reach does not fit the failure: its convs cover 85% of an upright val diver's points, 68% of a
+    tilted one's and 51% of a flat one's (medians), yet only upright divers get worse.
+  - Next, READY: scripts/check_train_frames.sh (inference only) shows whether upright TRAINING divers are tipped too.
+    Yes = it never learned them (schedule, head); no = it does not generalise (augmentation, data). Scoring
+    part tested on perfect boxes; the GPU part is not tested.
   - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
     with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
     0.94 / 0.69 and 0.71 / 0.43.

@@ -40,6 +40,12 @@ def deg(c):
     return math.degrees(math.acos(min(1.0, max(-1.0, float(c)))))
 
 
+def _init(data, split):
+    fs._init(data)
+    if split != 'val':
+        fs._gt = fs._scorer.load_boxes(str(Path(data) / 'annotations' / f'gt_{split}.json'), require_score=False, max_file_mb=0)
+
+
 def analyse(job):
     """[(posture, matched BEV, 3D IoU, true tilt, pred tilt, signed axis err, chest err, 3D IoU with true R)] per diver."""
     path, oracle = job
@@ -75,23 +81,25 @@ def main():
     ap.add_argument('--epochs', default='6-12')
     ap.add_argument('--data', default=str(fs.REPO / 'third_party' / 'OpenPCDet' / 'data' / 'diver3d'))
     ap.add_argument('--workers', type=int, default=min(6, os.cpu_count() or 1))     # leaves cores for training
+    ap.add_argument('--split', default='val', choices=['val', 'train'])
+    ap.add_argument('--pred-file', default=fs.PRED_FILE, help='path inside the run folder; {} = epoch')
     a = ap.parse_args()
     lo, _, hi = a.epochs.partition('-')
     jobs, owner = [], []
     for r in a.runs:
         cfg, tag = r.split(':')
-        files = [OUT_ROOT / cfg / tag / fs.PRED_FILE.format(e) for e in range(int(lo), int(hi or lo) + 1)]
+        files = [OUT_ROOT / cfg / tag / a.pred_file.format(e) for e in range(int(lo), int(hi or lo) + 1)]
         files = [f for f in files if f.is_file()]
         if not files:
             sys.exit(f'no saved predictions for {r}')
         jobs += [(str(f), 'rot6d' in cfg) for f in files]
         owner += [r] * len(files)
     rows = {r: [] for r in a.runs}
-    with ProcessPoolExecutor(a.workers, initializer=fs._init, initargs=(a.data,)) as pool:
+    with ProcessPoolExecutor(a.workers, initializer=_init, initargs=(a.data, a.split)) as pool:
         for r, out in zip(owner, pool.map(analyse, jobs)):
             rows[r] += out
     for r in a.runs:
-        print(f'\n{r}  ({owner.count(r)} epochs)')
+        print(f'\n{r}  ({a.split}, {owner.count(r)} epochs)')
         print(f'{"posture":8s} {"divers":>7s} {"found BEV":>9s} {"found 3D":>8s} {"tilt true":>9s} {"tilt pred":>9s} '
               f'{"axis err":>8s} {"head/feet":>9s} {"chest err":>9s} {"+true rot":>9s}')
         for p in POSTURES + ['all']:
