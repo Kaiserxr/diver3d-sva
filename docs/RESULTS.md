@@ -306,7 +306,14 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     On train 6D beats yaw-only on every posture. Labels, augmentation, loss, decoding and capacity are fine.
   - Likely reason upright fails most: 4 of 19 train scenes (0063, 0091, 0065, 0067) hold 73% of the 4573 upright
     train divers, so there are few different examples. This also fits why BALANCE_POSTURE failed: it repeats them.
-  - Proposed next: APC-style posture-balanced copy-paste plus small tilts, on the 6D and the yaw-only head.
+  - READY (2026-12-23): scripts/queue_paste.sh, DATA_CONFIG.COPY_PASTE (copy_paste.py, adapted from APC_TDC), seed 666:
+    Utonia-small with the 6D head (compare 0.464) and with the yaw-only head (compare 0.582). Each training frame
+    is filled up to a random 1-4 divers cut from other training frames, postures equally often, new bearing and
+    range, shadow removed; then pitch / roll up to +-3 deg on half of the frames. Two side effects to remember:
+    empty frames (~26%) now get divers, so they are trained on, and frames hold more divers than in val.
+    Tested locally on real frames: old configs give identical samples; val untouched; 273 of 273 pasted bodies match
+    their source; labelled divers keep 99% of their points (worst 81%); postures 33 / 35 / 32%; both heads'
+    losses compute. Not tested: a real GPU run.
   - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
     with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
     0.94 / 0.69 and 0.71 / 0.43.

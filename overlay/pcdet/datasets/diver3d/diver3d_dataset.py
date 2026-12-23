@@ -6,8 +6,9 @@ import numpy as np
 from torch.utils.data import get_worker_info
 
 from ..dataset import DatasetTemplate
-from .diver3d_utils import (SO3_COLS, augment_so3_rows, balanced_frame_probs, posture_of, so3_box_to_record,
-                            so3_gt_row, so3_to_yaw_box, yaw_box_to_record)
+from .copy_paste import CopyPaste, small_tilt
+from .diver3d_utils import (SO3_COLS, augment_so3_rows, balanced_frame_probs, posture_of, quat_to_rotmat, rotmat_to_quat,
+                            so3_box_to_record, so3_gt_row, so3_to_yaw_box, yaw_box_to_record)
 
 
 class Diver3DDataset(DatasetTemplate):
@@ -53,6 +54,17 @@ class Diver3DDataset(DatasetTemplate):
                 self.logger.info(f'BALANCE_POSTURE: upright / tilted / flat divers {np.round(raw / raw.sum(), 3)} -> '
                                  f'{np.round(new / new.sum(), 3)}; most repeated frame {probs.max() * len(probs):.1f}x per epoch')
 
+        # COPY_PASTE: {MAX_DIVERS: 4, TILT_DEG: 3}: paste divers from other training frames (empty frames get some too,
+        # so they are used), then tip the scene slightly. See copy_paste.py. Training only.
+        self.paste, self.tilt_deg = None, 0.0
+        cp = self.dataset_cfg.get('COPY_PASTE', None)
+        if training and cp is not None:
+            self.paste = CopyPaste(self.gt, self.tokens, self.get_points, self.dataset_cfg.POINT_CLOUD_RANGE, cp.MAX_DIVERS)
+            self.tilt_deg = float(cp.TILT_DEG)
+            if self.logger is not None:
+                self.logger.info(f'COPY_PASTE: {len(self.paste.src)} source divers (upright / tilted / flat '
+                                 f'{[len(i) for i in self.paste.by_posture]}), 1-{cp.MAX_DIVERS} divers per frame, tilt +-{cp.TILT_DEG} deg')
+
     def _check_so3_augmentations(self):
         """augment_so3_rows only knows: mirror along x, then yaw rotation, then translation."""
         allowed = ['random_world_flip', 'random_world_rotation', 'random_world_translation']
@@ -68,10 +80,22 @@ class Diver3DDataset(DatasetTemplate):
     def _draw_frame(self):
         """Random frame index from the balanced distribution. OpenPCDet seeds np.random the same way in every
         epoch, which would repeat the same frames, so this uses PyTorch's own worker seed (new every epoch)."""
+        return min(int(np.searchsorted(self.frame_cdf, self._rng().random(), side='right')), len(self.tokens) - 1)
+
+    def _rng(self):
         if self._draw_rng is None:
             info = get_worker_info()
             self._draw_rng = np.random.default_rng(np.random.randint(2 ** 31) if info is None else info.seed)
-        return min(int(np.searchsorted(self.frame_cdf, self._draw_rng.random(), side='right')), len(self.tokens) - 1)
+        return self._draw_rng
+
+    def _paste(self, points, boxes):
+        """Copy-paste and tilt on the raw labels -> points, [(centre, dimensions, quaternion)]."""
+        C = np.array([b['center'] for b in boxes], float).reshape(-1, 3)
+        D = np.array([b['dimensions'] for b in boxes], float).reshape(-1, 3)
+        R = np.array([quat_to_rotmat(b['quaternion']) for b in boxes]).reshape(-1, 3, 3)
+        points, C, D, R = self.paste(points, C, D, R, self._rng())
+        points, C, R = small_tilt(points, C, R, self._rng(), self.tilt_deg)
+        return points, [(c, d, rotmat_to_quat(r)) for c, d, r in zip(C, D, R)]
 
     def __len__(self):
         if self._merge_all_iters_to_one_epoch:
@@ -96,7 +120,10 @@ class Diver3DDataset(DatasetTemplate):
         input_dict = {'points': self.get_points(token), 'frame_id': token}
         if self.gt is not None:
             make = so3_gt_row if self.so3 else so3_to_yaw_box
-            boxes = [make(b['center'], b['dimensions'], b['quaternion']) for b in self.gt[token]]
+            labels = [(b['center'], b['dimensions'], b['quaternion']) for b in self.gt[token]]
+            if self.paste is not None:
+                input_dict['points'], labels = self._paste(input_dict['points'], self.gt[token])
+            boxes = [make(*b) for b in labels]
             input_dict['gt_boxes'] = np.array(boxes, dtype=np.float32).reshape(-1, SO3_COLS if self.so3 else 7)
             input_dict['gt_names'] = np.array([self.class_names[0]] * len(boxes))
         out = self.prepare_data(data_dict=input_dict)
