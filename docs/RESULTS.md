@@ -10,7 +10,7 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-20 (Sonata with augmentation + EMA, 3 seeds; first 6D rotation head run).
+Last updated: 2026-12-25 (copy-paste augmentation, seed 666: 6D head 0.649).
 
 ## Headline
 
@@ -313,7 +313,22 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     empty frames (~26%) now get divers, so they are trained on, and frames hold more divers than in val.
     Tested locally on real frames: old configs give identical samples; val untouched; 273 of 273 pasted bodies match
     their source; labelled divers keep 99% of their points (worst 81%); postures 33 / 35 / 32%; both heads'
-    losses compute. Not tested: a real GPU run.
+    losses compute.
+  - RESULT of copy-paste (2026-12-23, seed 666 only; seeds 1234 / 2024 still to run). Best score so far with the 6D
+    head, worse with the yaw-only head:
+
+    | head | copy-paste | AP3D@0.35 | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | cut 0.1 |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | 6D | no | 0.464 | 0.118 | 0.559 | 0.163 | 0.481 | 0.596 | 0.345 | 0.679 | 0.555 | 0.480 |
+    | 6D | yes | **0.649** | **0.223** | **0.663** | 0.328 | 0.669 | 0.621 | 0.592 | 0.790 | 0.651 | 0.679 |
+    | yaw-only | no | 0.582 | 0.116 | 0.574 | 0.288 | | | 0.540 | | | 0.600 |
+    | yaw-only | yes | 0.511 | 0.115 | 0.537 | 0.273 | 0.515 | 0.506 | 0.456 | 0.741 | 0.571 | 0.536 |
+
+    6D +0.185 AP3D@0.35, and +0.067 over the best yaw-only run on this seed. Yaw-only -0.071; found 3D without -> with:
+    upright 0.83 -> 0.81, tilted 0.72 -> 0.63, flat 0.62 -> 0.62, all 0.77 -> 0.74; cause not tested. The run changes
+    several things at once (pasting, equal postures, empty frames used, small tilts), so the gain cannot be
+    credited to one of them. The 6D posture table is not recorded here yet.
+    Next: 6D seeds, HEADS=6d SEEDS="1234 2024" bash scripts/queue_paste.sh. "Yaw-only stays" above is on hold until then.
   - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
     with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
     0.94 / 0.69 and 0.71 / 0.43.
