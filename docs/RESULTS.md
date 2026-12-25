@@ -327,7 +327,18 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     6D +0.185 AP3D@0.35, and +0.067 over the best yaw-only run on this seed. Yaw-only -0.071; found 3D without -> with:
     upright 0.83 -> 0.81, tilted 0.72 -> 0.63, flat 0.62 -> 0.62, all 0.77 -> 0.74; cause not tested. The run changes
     several things at once (pasting, equal postures, empty frames used, small tilts), so the gain cannot be
-    credited to one of them. The 6D posture table is not recorded here yet.
+    credited to one of them. 6D per posture, without -> with copy-paste (epochs 6-12, cut-off 0.3):
+
+    | posture | found BEV | found 3D | predicted lean (true) | axis error deg | head/feet swapped |
+    |---|---|---|---|---|---|
+    | upright | 0.91 -> 0.89 | 0.64 -> **0.82** | 34 -> 4 (0) | 29 -> 7 | 28% -> 3% |
+    | tilted | 0.88 -> 0.84 | 0.81 -> 0.77 | 56 -> 45 (44) | 25 -> 18 | 1% -> 0% |
+    | flat | 0.85 -> 0.88 | 0.68 -> 0.71 | 81 -> 83 (80) | 15 -> 15 | 3% -> 3% |
+    | all | 0.89 -> 0.88 | 0.67 -> **0.79** | 47 -> 18 (12) | 23 -> 11 | 19% -> 2% |
+
+    The upright failure is fixed (yaw-only without copy-paste: 0.83 upright, 0.77 all). True rotation would add only
+    0.01 (0.79 -> 0.80), so rotation no longer limits found 3D; the gap to found BEV (0.88) is height, size or position.
+    Upright chest direction is still poor (median error 41 deg).
     Next: 6D seeds, HEADS=6d SEEDS="1234 2024" bash scripts/queue_paste.sh. "Yaw-only stays" above is on hold until then.
   - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
     with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
