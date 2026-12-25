@@ -7,7 +7,8 @@
 #
 #   tmux new -s paste
 #   conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_paste.sh
-#   SEEDS="1234 2024" bash scripts/queue_paste.sh    # later, only if seed 666 helps
+#   HEADS=6d SEEDS="1234 2024" bash scripts/queue_paste.sh    # seed 666 helped the 6D head only
+# HEADS: 6d, yaw or "6d yaw" (default).
 #
 # Interrupted? Run the same command again: finished runs are skipped, a half-finished one resumes.
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -24,7 +25,12 @@ report() { python scripts/report.py --data third_party/OpenPCDet/data/diver3d > 
 R=h3d_utonia_small_pre_lr2e-4_aug_ema_rot6d_paste
 Y=h3d_utonia_small_pre_lr2e-4_aug_ema_paste
 RUNS=()
-for s in ${SEEDS:-666}; do RUNS+=("$R runP_s$s $s" "$Y runP_s$s $s"); done
+HEADS="${HEADS:-6d yaw}"
+for h in $HEADS; do [[ $h == 6d || $h == yaw ]] || { echo "HEADS must be 6d, yaw or \"6d yaw\""; exit 1; }; done
+for s in ${SEEDS:-666}; do
+    [[ " $HEADS " == *" 6d "* ]] && RUNS+=("$R runP_s$s $s")
+    [[ " $HEADS " == *" yaw "* ]] && RUNS+=("$Y runP_s$s $s")
+done
 
 for c in $R $Y; do
     [[ -f "third_party/OpenPCDet/tools/cfgs/diver3d_models/$c.yaml" ]] || { say "config $c not found: run  git pull  first"; exit 1; }
