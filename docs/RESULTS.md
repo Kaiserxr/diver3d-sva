@@ -10,7 +10,7 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-25 (copy-paste augmentation, seed 666: 6D head 0.649).
+Last updated: 2026-12-26 (6D head + copy-paste, 3 seeds: 0.650+-0.009, best model so far).
 
 ## Headline
 
@@ -314,8 +314,19 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     Tested locally on real frames: old configs give identical samples; val untouched; 273 of 273 pasted bodies match
     their source; labelled divers keep 99% of their points (worst 81%); postures 33 / 35 / 32%; both heads'
     losses compute.
-  - RESULT of copy-paste (2026-12-23, seed 666 only; seeds 1234 / 2024 still to run). Best score so far with the 6D
-    head, worse with the yaw-only head:
+  - RESULT of copy-paste, 3 seeds (2026-12-25): Utonia-small + 6D head + copy-paste is the BEST MODEL SO FAR and the
+    sonar model proposed for fusion. AP3D@0.35 per seed 666 / 1234 / 2024: 0.649 / 0.642 / 0.659.
+
+    | Utonia-small, aug + EMA, 3 seeds | AP3D@0.35 | AP3D@0.50 | SDS | near | off | cut 0.1 |
+    |---|---|---|---|---|---|---|
+    | 6D, no copy-paste | 0.460+-0.008 | 0.116+-0.005 | 0.561+-0.006 | 0.150 | 0.348 | 0.476+-0.007 |
+    | 6D + copy-paste | **0.650+-0.009** | **0.223+-0.006** | **0.666+-0.003** | 0.305 | 0.599 | 0.679+-0.009 |
+
+    Every 6D + copy-paste seed beats the yaw-only mean (0.569+-0.011). Also: far 0.665, centre 0.613, recall 0.796,
+    precision 0.647. Found 3D per seed: upright 0.82 / 0.81 / 0.84, tilted 0.77 / 0.79 / 0.77, flat 0.71 / 0.71 / 0.70,
+    all 0.79 / 0.79 / 0.80; head/feet swapped 2% on all seeds. Tilted is slightly below 6D without copy-paste (0.81, s666).
+    The encoder ranking was measured with the yaw-only head without copy-paste and is not rechecked with this recipe.
+  - Seed 666 in detail (2026-12-23), both heads. Better with the 6D head, worse with the yaw-only head:
 
     | head | copy-paste | AP3D@0.35 | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | cut 0.1 |
     |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -339,7 +350,7 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     The upright failure is fixed (yaw-only without copy-paste: 0.83 upright, 0.77 all). True rotation would add only
     0.01 (0.79 -> 0.80), so rotation no longer limits found 3D; the gap to found BEV (0.88) is height, size or position.
     Upright chest direction is still poor (median error 41 deg).
-    Next: 6D seeds, HEADS=6d SEEDS="1234 2024" bash scripts/queue_paste.sh. "Yaw-only stays" above is on hold until then.
+    "Yaw-only stays" above is superseded by the 3-seed result. No more yaw-only copy-paste seeds.
   - The paper does not say how its yaw-only labels were made. Best score a perfect yaw-only box can reach on val (share
     with IoU >= 0.35 / 0.50): enclosing box (ours) 0.96 / 0.76, tilt simply dropped 0.91 / 0.76; on train
     0.94 / 0.69 and 0.71 / 0.43.
