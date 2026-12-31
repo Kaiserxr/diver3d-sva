@@ -6,6 +6,7 @@ import numpy as np
 from torch.utils.data import get_worker_info
 
 from ..dataset import DatasetTemplate
+from .camera import PhotoLoader, aug_to_raw
 from .copy_paste import CopyPaste, small_tilt
 from .diver3d_utils import (SO3_COLS, augment_so3_rows, balanced_frame_probs, posture_of, quat_to_rotmat, rotmat_to_quat,
                             so3_box_to_record, so3_gt_row, so3_to_yaw_box, yaw_box_to_record)
@@ -64,6 +65,14 @@ class Diver3DDataset(DatasetTemplate):
             if self.logger is not None:
                 self.logger.info(f'COPY_PASTE: {len(self.paste.src)} source divers (upright / tilted / flat '
                                  f'{[len(i) for i in self.paste.by_posture]}), 1-{cp.MAX_DIVERS} divers per frame, tilt +-{cp.TILT_DEG} deg')
+
+        # CAMERA: also load the photo taken with each sonar frame (research only, see camera.py)
+        cam = self.dataset_cfg.get('CAMERA', None)
+        self.photos = PhotoLoader(cam, training) if cam is not None else None
+        if self.photos is not None:
+            assert self.paste is None, 'CAMERA and COPY_PASTE exclude each other: pasted divers are not in the photo'
+            if self.logger is not None:
+                self.logger.info(f'CAMERA: mode {self.photos.mode}, {len(self.photos.scenes)} photo scenes, drop {self.photos.drop}')
 
     def _check_so3_augmentations(self):
         """augment_so3_rows only knows: mirror along x, then yaw rotation, then translation."""
@@ -127,6 +136,10 @@ class Diver3DDataset(DatasetTemplate):
             input_dict['gt_boxes'] = np.array(boxes, dtype=np.float32).reshape(-1, SO3_COLS if self.so3 else 7)
             input_dict['gt_names'] = np.array([self.class_names[0]] * len(boxes))
         out = self.prepare_data(data_dict=input_dict)
+        # not twice: a frame that prepare_data replaced has been through here already, with its own token and flip
+        if self.photos is not None and 'aug_to_raw' not in out:
+            out['aug_to_raw'] = aug_to_raw(bool(out.get('flip_x', False)), float(out.get('noise_rot', 0.0)), out.get('noise_translate', np.zeros(3)))
+            out['photo'], out['photo_ok'] = self.photos(out['frame_id'], self.tokens, self._rng())
         if self.so3 and 'gt_boxes' in out:
             # pop, so a frame that prepare_data replaced (through another __getitem__) is not augmented twice
             augment_so3_rows(out['gt_boxes'], flip=bool(out.pop('flip_x', False)), rot=float(out.pop('noise_rot', 0.0)))

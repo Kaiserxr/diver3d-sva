@@ -73,6 +73,8 @@ link pcdet/models/backbones_3d/sonata_backbone.py
 link pcdet/models/backbones_3d/sonata
 link pcdet/models/backbones_3d/utonia
 link pcdet/models/fshnet
+link pcdet/models/fusion
+link pcdet/models/detectors/sonar_camera_fusion.py
 link tools/cfgs/dataset_configs/diver3d_dataset.yaml
 link tools/cfgs/diver3d_models
 echo "[2/5] overlay linked"
@@ -137,7 +139,9 @@ register backbones_3d/__init__.py litept_backbone:LitePTBackbone sonata_backbone
 register backbones_3d/__init__.py .fshnet.lazy:FSHNetDiver3D
 register dense_heads/__init__.py .fshnet.lazy:SparseDynamicHead
 register detectors/__init__.py .fshnet.lazy:FSHNetCenterPoint
-echo "[3/5] registered: Diver3DDataset, SonarSparseMiddle, SonarHybridMiddle, PTv3Backbone, SSTBackbone, VoxelColumnMaxScatter, DenseMixerMiddle, DenseBEVPassthrough, VoxelMeanVFE, VoxelToGrid3D, CenterHead3D, LitePTBackbone, SonataBackbone, FSHNet (FSHNetDiver3D, SparseDynamicHead, FSHNetCenterPoint)"
+# sonar + camera fusion (docs/FUSION.md); needs  pip install transformers  only when such a model is built
+register detectors/__init__.py sonar_camera_fusion:SonarCameraFusion
+echo "[3/5] registered: SonarCameraFusion, Diver3DDataset, SonarSparseMiddle, SonarHybridMiddle, PTv3Backbone, SSTBackbone, VoxelColumnMaxScatter, DenseMixerMiddle, DenseBEVPassthrough, VoxelMeanVFE, VoxelToGrid3D, CenterHead3D, LitePTBackbone, SonataBackbone, FSHNet (FSHNetDiver3D, SparseDynamicHead, FSHNetCenterPoint)"
 
 # 3b. let train.py take the seed from $PCDET_SEED (default 666, OpenPCDet's fixed value),
 #     so the same experiment can be repeated with a second seed
