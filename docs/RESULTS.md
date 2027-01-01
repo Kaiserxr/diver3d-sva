@@ -326,6 +326,17 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
     precision 0.647. Found 3D per seed: upright 0.82 / 0.81 / 0.84, tilted 0.77 / 0.79 / 0.77, flat 0.71 / 0.71 / 0.70,
     all 0.79 / 0.79 / 0.80; head/feet swapped 2% on all seeds. Tilted is slightly below 6D without copy-paste (0.81, s666).
     The encoder ranking was measured with the yaw-only head without copy-paste and is not rechecked with this recipe.
+  - Train frames against val (2027-01-01, 6D + copy-paste, seed 666, epoch 12, every 10th train frame, no augmentation):
+
+    | split | found BEV | found 3D | upright | tilted | flat | axis error deg |
+    |---|---|---|---|---|---|---|
+    | train | 0.99 | 0.98 | 0.96 | 0.99 | 0.98 | 6 |
+    | val | 0.85 | 0.75 | 0.76 | 0.76 | 0.69 | 12 |
+
+    On these train frames AP3D@0.35 is 0.941 and SDS 0.892 (cut-off 0.1). So copy-paste helps val a lot, but the model still
+    nearly memorises its training frames. For fusion this matters: proposals on train are almost always right, so a
+    second stage trained on them would learn to trust sonar and ignore the photo. It needs proposals from models that did
+    not train on those scenes.
   - Seed 666 in detail (2026-12-23), both heads. Better with the 6D head, worse with the yaw-only head:
 
     | head | copy-paste | AP3D@0.35 | AP3D@0.50 | SDS | near | far | centre | off | recall | precision | cut 0.1 |
