@@ -1,7 +1,7 @@
 """Checks of the sonar + camera fusion code (docs/FUSION.md) on real frames. No training result comes out of this.
 
     cd third_party/OpenPCDet/tools
-    python ../../../scripts/check_fusion.py --photos <folder with Person*/scene_*> [--random-dino] [--fake-encoder]
+    python ../../../scripts/check_fusion.py --photos <folder with Person*/scene_*> [--calib <cal-v2.yaml>] [--random-dino] [--fake-encoder]
 
 --random-dino   DINOv3 with random weights (when the gated weights are not there): shapes only
 --fake-encoder  a random linear layer instead of Utonia, so it runs on a CPU without spconv
@@ -20,6 +20,7 @@ import torch.nn as nn
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--photos', required=True)
+ap.add_argument('--calib')
 ap.add_argument('--data', default='../data/diver3d')
 ap.add_argument('--cfg', default='cfgs/diver3d_models/fusion_utonia_small_dinov3s.yaml')
 ap.add_argument('--random-dino', action='store_true')
@@ -38,6 +39,8 @@ dev = 'cuda' if torch.cuda.is_available() else 'cpu'
 cfg_from_yaml_file(a.cfg, cfg)
 cfg.DATA_CONFIG.CAMERA.PHOTO_ROOT = a.photos
 cfg.DATA_CONFIG.CAMERA.DROP_PROB = 0.0
+if a.calib:
+    cfg.DATA_CONFIG.CAMERA.CALIB_FILE = a.calib
 cfg.MODEL.FUSION.KEEP_ATTENTION = True
 if a.random_dino:
     cfg.MODEL.FUSION.IMAGE_ENCODER.WEIGHTS = 'random'
@@ -83,13 +86,26 @@ for i in np.random.default_rng(1).choice(withd, 24, replace=False):
     if len(s['gt_boxes']) == 0:
         continue
     items.append(s)
-    M = torch.from_numpy(s['aug_to_raw'])[None]
+    M, T = torch.from_numpy(s['aug_to_raw'])[None], torch.from_numpy(s['sonar_to_camera'])[None]
     flips += int(np.linalg.det(s['aug_to_raw'][:3, :3]) < 0)
     b = raw[s['frame_id']][0]
-    w1, _ = boxes_to_photo(*[t[None] for t in so3(s['gt_boxes'][:, :18])], M)
-    w0, _ = boxes_to_photo(*[t[None] for t in so3(so3_gt_row(b['center'], b['dimensions'], b['quaternion'])[None])], torch.eye(4)[None])
+    w1, _ = boxes_to_photo(*[t[None] for t in so3(s['gt_boxes'][:, :18])], M, T)
+    w0, _ = boxes_to_photo(*[t[None] for t in so3(so3_gt_row(b['center'], b['dimensions'], b['quaternion'])[None])], torch.eye(4)[None], T)
     err.append((w1 - w0).abs().max().item())
 check('augmented and raw labels project to the same window', max(err) < 0.5, f'largest difference {max(err):.3f} px over {len(err)} frames, {flips} mirrored')
+# the same pixels as OpenCV, which the calibration file names as its reference
+import cv2                                                             # noqa: E402
+from pcdet.models.fusion.geometry import DIST, LENS, project          # noqa: E402
+K, far = np.array([[LENS[0], 0, LENS[2]], [0, LENS[1], LENS[3]], [0, 0, 1]]), []
+for scene, T in train.photos.calib.items():
+    p = np.random.default_rng(0).uniform([1, -2, -1.5], [10, 2, 1.5], (200, 3))
+    cam = p @ T[:3, :3].T + T[:3, 3]
+    ok = np.hypot(cam[:, 0], cam[:, 1]) / cam[:, 2] < 0.9
+    ref = cv2.projectPoints(cam[ok], np.zeros(3), np.zeros(3), K, np.array(DIST))[0][:, 0]
+    far.append(np.abs(project(torch.from_numpy(p[ok]), torch.from_numpy(T).double())[0].numpy() - ref).max())
+check('projection equals OpenCV in every session', max(far) < 0.01, f'largest difference {max(far):.5f} px, {len(far)} scenes')
+need = {t.split('/')[0] for d in (train, val) for t in d.tokens}
+check('every train and val scene has a calibration', need <= set(train.photos.calib), f'{len(need)} scenes')
 check('photo loaded', all(s['photo_ok'] == 1 and s['photo'].shape == (3, 720, 1280) for s in items), str(items[0]['photo'].shape))
 t0 = val[0]
 wrong, none = dataset(False, MODE='wrong')[0], dataset(False, MODE='none')[0]

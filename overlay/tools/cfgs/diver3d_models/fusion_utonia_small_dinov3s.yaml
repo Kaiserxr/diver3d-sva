@@ -14,6 +14,7 @@ DATA_CONFIG:
     KEEP_EMPTY_FRAMES: True        # FUSION: frames without a diver teach it to reject false alarms
     CAMERA:                        # FUSION
         PHOTO_ROOT: ../data/uscenes_photos   # link to the folder with Person*/scene_*/camera/
+        CALIB_FILE: ../data/extrinsics_uscenes_sessions_cal-v2.yaml
         MODE: photo
         DROP_PROB: 0.2             # no photo in 1 of 5 training frames, so it still works without one
     SO3_BOXES: True                # ROT6D: labels keep length, width, height and the full rotation

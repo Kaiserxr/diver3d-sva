@@ -2,32 +2,20 @@
 import torch
 
 # Lens of the uScenes camera at 1280 x 720 (uScenes paper, Table II): fx, fy, cx, cy | k1, k2, p1, p2, k3
-LENS = (922.26, 920.86, 694.06, 387.33)
-DIST = (-0.3496, 0.3192, -0.0045, -0.0051, -0.2017)
-# Sonar -> camera. NOT official: fitted by us on 206 training frames (3D diver box against the photo's 2D box).
-# Centre error, median: train 53 px, val 88 px, and it differs from scene to scene (docs/FUSION.md).
-# Three rotations (rad, about the camera's right / down / forward axes), then the offset (m).
-SONAR_TO_CAMERA = (-0.09076, -0.02967, -0.00349, 0.198, 0.028, 0.492)
-AXES = ((0., -1., 0.), (0., 0., -1.), (1., 0., 0.))       # sonar x forward, y left, z up -> camera right, down, forward
+LENS = (922.261619665, 920.864914444, 694.05896885, 387.332395799)
+DIST = (-0.349595584842, 0.319228422849, -0.004518539593, -0.005072261612, -0.201692910507)
+R_CULL = 1.03                                              # the lens formula folds back beyond this distance from the axis
 MIN_DEPTH = 0.15                                           # m; nearer (or behind) is clamped
 
 
-def rotvec_to_matrix(v):
-    v = torch.as_tensor(v)
-    x, y, z = v
-    o = torch.zeros((), dtype=v.dtype, device=v.device)
-    return torch.linalg.matrix_exp(torch.stack([torch.stack([o, -z, y]), torch.stack([z, o, -x]), torch.stack([-y, x, o])]))
-
-
-def project(xyz, calib=SONAR_TO_CAMERA):
-    """xyz (..., 3) in the raw sonar frame -> pixels (..., 2), depth (...)."""
-    k = torch.as_tensor(calib, dtype=torch.float64, device=xyz.device)
-    R = (rotvec_to_matrix(k[:3]) @ torch.tensor(AXES, dtype=torch.float64, device=xyz.device)).to(xyz.dtype)
-    cam = xyz @ R.T + k[3:].to(xyz.dtype)
+def project(xyz, sonar_to_camera):
+    """xyz (..., 3) in the raw sonar frame, sonar_to_camera (..., 4, 4) -> pixels (..., 2), depth (...)."""
+    T = sonar_to_camera.to(xyz.dtype)
+    cam = (T[..., :3, :3] @ xyz[..., None])[..., 0] + T[..., :3, 3]
     z = cam[..., 2].clamp(min=MIN_DEPTH)
     x, y = cam[..., 0] / z, cam[..., 1] / z
     k1, k2, p1, p2, k3 = DIST
-    r2 = (x * x + y * y).clamp(max=0.55)                   # the lens polynomial folds back outside the photo
+    r2 = (x * x + y * y).clamp(max=R_CULL ** 2)
     f = 1 + k1 * r2 + k2 * r2 ** 2 + k3 * r2 ** 3
     u = LENS[0] * (x * f + 2 * p1 * x * y + p2 * (r2 + 2 * x * x)) + LENS[2]
     v = LENS[1] * (y * f + p1 * (r2 + 2 * y * y) + 2 * p2 * x * y) + LENS[3]
@@ -40,13 +28,13 @@ def corners(center, lwh, R):
     return (s * lwh[..., None, :]) @ R.transpose(-1, -2) + center[..., None, :]
 
 
-def boxes_to_photo(center, lwh, R, aug_to_raw, hw=(720, 1280)):
-    """Augmented boxes (B, Q, ...) -> window (B, Q, 4) = centre u, v and half width, height in pixels (cut at the
+def boxes_to_photo(center, lwh, R, aug_to_raw, sonar_to_camera, hw=(720, 1280)):
+    """Augmented boxes (B, Q, ...), two matrices per frame (B, 4, 4) -> window (B, Q, 4) = centre u, v and half width, height in pixels (cut at the
     photo's edge), and visible (B, Q)."""
     c = corners(center, lwh, R)                            # (B, Q, 8, 3)
-    M = aug_to_raw[:, None]
-    uv, _ = project(c @ M[..., :3, :3].transpose(-1, -2) + M[..., None, :3, 3])
-    _, depth = project(center[..., None, :] @ M[..., :3, :3].transpose(-1, -2) + M[..., None, :3, 3])
+    M, T = aug_to_raw[:, None], sonar_to_camera[:, None, None]
+    uv, _ = project(c @ M[..., :3, :3].transpose(-1, -2) + M[..., None, :3, 3], T)
+    _, depth = project(center[..., None, :] @ M[..., :3, :3].transpose(-1, -2) + M[..., None, :3, 3], T)
     lim = uv.new_tensor([hw[1], hw[0]])
     lo, hi = uv.amin(-2), uv.amax(-2)
     visible = (depth[..., 0] > MIN_DEPTH) & (hi > 0).all(-1) & (lo < lim).all(-1)

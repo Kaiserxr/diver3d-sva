@@ -16,7 +16,7 @@ A second stage behind the finished sonar detector (Utonia-small + 6D head + copy
 About 0.24 M weights are trained. Files: `overlay/pcdet/models/fusion/`, `overlay/pcdet/models/detectors/sonar_camera_fusion.py`,
 `overlay/pcdet/datasets/diver3d/camera.py`, config `fusion_utonia_small_dinov3s.yaml`.
 
-## Checked on a laptop CPU (2026-12-30)
+## Checked on a laptop CPU (2026-12-30, again 2027-01-01 with cal-v2)
 `scripts/check_fusion.py` passes on real sonar frames, labels and photos: projection is the same before and after augmentation (24 frames), shapes,
 untrained output = sonar output, only the fusion part trains, gradients reach every weight, loss falls on 2 memorised frames, no-photo output ignores the image,
 empty frames work. **Two parts were stand-ins there:** the sonar encoder (needs CUDA) and the DINOv3 weights (random numbers in a small model of the same shape).
@@ -24,7 +24,7 @@ Run the check again on the lab PC with the real ones before any training.
 
 ## Before training on the lab PC
 1. Photos (4.8 GB): put or link the folder that holds `Person1..4` at `third_party/OpenPCDet/data/uscenes_photos`. Never add them to git.
-2. `pip install transformers`
+2. Calibration: put `extrinsics_uscenes_sessions_cal-v2.yaml` in `third_party/OpenPCDet/data/` (not in git). Then `pip install transformers`
 3. DINOv3 ViT-S/16 weights: accept Meta's licence on Hugging Face yourself (`facebook/dinov3-vits16-pretrain-lvd1689m`), then save the folder as `pretrained/dinov3/vits16`.
 4. `bash scripts/setup_openpcdet.sh`, then `python scripts/check_fusion.py` (options are at the top of the file).
 
@@ -37,8 +37,12 @@ Test-only controls: `DATA_CONFIG.CAMERA.MODE none` or `wrong`, `MODEL.FUSION.SHI
 Use the sonar checkpoint and the fusion run with the same seed. Batch size, learning rate and run time are untested guesses.
 
 ## Known weak points
-- **Calibration is our own estimate.** No official sonar-to-camera calibration exists in the files we have. The projected diver centre is off by 53 px (median) on
-  train and 88 px on val, and the error changes from scene to scene. The diver's photo box centre still falls inside the projected box in 99.7% (train) and 98.1% (val) of 1,474 checked frames.
+- **Calibration is approximate.** Since 2027-01-01 we use the uScenes file `extrinsics_uscenes_sessions_cal-v2.yaml` (status "draft"): the physical camera offset plus
+  one rotation per recording session. Median error of the projected diver centre: 51 px on train, 77 px on val (our old estimate: 53 / 88), larger under 2 m.
+  The centre of the diver's photo box falls inside the projected box in 99.8% (train) and 98.3% (val) of 1,474 checked frames.
+  Its rotations were fitted on Diver3D box pairs; the file does not say whether val and test scenes were left out. With the rotation fitted on train scenes only the val error is 74 px,
+  so the effect on a val score should be small, but say it when reporting.
+- In some frames the photo box and the sonar box belong to different divers (seen in val scene_0080), so a large error there is not the calibration.
 - The sonar model is much better on its own training frames than on new ones, so its training proposals are too good. Fusion could learn to trust sonar always.
   Compare recall and scores on train and val before training; if they differ a lot, jitter the proposals or make them with a model that did not see those scenes.
 - Copy-paste must stay off here: pasted divers are not in the photo.

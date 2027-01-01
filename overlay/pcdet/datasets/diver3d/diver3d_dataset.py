@@ -140,6 +140,7 @@ class Diver3DDataset(DatasetTemplate):
         if self.photos is not None and 'aug_to_raw' not in out:
             out['aug_to_raw'] = aug_to_raw(bool(out.get('flip_x', False)), float(out.get('noise_rot', 0.0)), out.get('noise_translate', np.zeros(3)))
             out['photo'], out['photo_ok'] = self.photos(out['frame_id'], self.tokens, self._rng())
+            out['sonar_to_camera'] = self.photos.calib[out['frame_id'].split('/')[0]]     # an unknown scene is an error, never a guess
         if self.so3 and 'gt_boxes' in out:
             # pop, so a frame that prepare_data replaced (through another __getitem__) is not augmented twice
             augment_so3_rows(out['gt_boxes'], flip=bool(out.pop('flip_x', False)), rot=float(out.pop('noise_rot', 0.0)))

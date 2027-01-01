@@ -1,7 +1,7 @@
 """Second stage: every diver the sonar proposes looks at its own part of the photo (docs/FUSION.md).
 
     1. query     sonar feature read at the proposal's centre (128 numbers) + the box itself + its score
-    2. window    the box projected into the photo with our estimated calibration, widened by MARGIN_PX
+    2. window    the box projected into the photo with the calibration of its recording session, widened by MARGIN_PX
     3. look      cross-attention from the query to all DINOv3 patches. Patches far from the window count less
                  (soft Gaussian, as TransFusion's SMCA), so a wrong calibration shifts the focus but blinds nothing
     4. gate      one number in 0..1 per proposal and channel: how much of the photo to let in (as DinoRADE's adaptive
@@ -114,7 +114,7 @@ class ProposalImageFusion(nn.Module):
         info = {}
         if self.use_photo:
             M = batch_dict['aug_to_raw'].float()
-            window, visible = boxes_to_photo(ctr, lwh, R, M)
+            window, visible = boxes_to_photo(ctr, lwh, R, M, batch_dict['sonar_to_camera'].float())
             on = valid & visible & (batch_dict['photo_ok'].view(-1, 1) > 0)
             feats = self.image_encoder(batch_dict['photo'])
             seen, att = self._look(x, feats, window, torch.linalg.det(M[:, :3, :3]).sign())
