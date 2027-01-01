@@ -28,13 +28,26 @@ Run the check again on the lab PC with the real ones before any training.
 3. DINOv3 ViT-S/16 weights: accept Meta's licence on Hugging Face yourself (`facebook/dinov3-vits16-pretrain-lvd1689m`), then save the folder as `pretrained/dinov3/vits16`.
 4. `bash scripts/setup_openpcdet.sh`, then `python scripts/check_fusion.py` (options are at the top of the file).
 
-## Train (after the design is agreed)
+## Honest training boxes (2027-01-01)
+The best sonar model finds 98% of the divers in its own training frames (right 3D box) but 75% in val, so a fusion stage trained on
+its boxes would learn to ignore the photo. Instead the 21 train scenes are cut into groups A, B, C (`datasets/diver3d/proposals.py`). Three sonar models with the
+same recipe are trained, each without one group, and write the boxes for the group they never saw. Val boxes come from the best sonar model. The
+fusion stage reads these files and runs no sonar network, so the query is the box and its score only (features of different models do not mix).
 ```
-bash scripts/train.sh fusion_utonia_small_dinov3s runF_s666 --pretrained_model <full path to the runP_s666 checkpoint_epoch_12.pth>
+tmux new -s folds
+bash scripts/queue_folds.sh                    # 3 sonar trainings + boxes -> third_party/OpenPCDet/data/fusion_boxes/
+cd third_party/OpenPCDet/tools && python ../../../scripts/check_fusion_boxes.py
 ```
-Always train the control too, same budget, no photo: add `--set MODEL.FUSION.USE_PHOTO False` and use another tag.
-Test-only controls: `DATA_CONFIG.CAMERA.MODE none` or `wrong`, `MODEL.FUSION.SHIFT_PX "[100, 0]"`.
-Use the sonar checkpoint and the fusion run with the same seed. Batch size, learning rate and run time are untested guesses.
+The last lines of the queue score the boxes on train and val. Train should now look about as hard as val (was AP3D@0.35 0.94 against 0.65).
+
+## Train
+```
+bash scripts/train.sh fusion_boxes_dinov3s photo_s666 --num_epochs_to_eval 6 --wo_gpu_stat
+bash scripts/train.sh fusion_boxes_dinov3s nophoto_s666 --num_epochs_to_eval 6 --wo_gpu_stat --set MODEL.FUSION.USE_PHOTO False DATA_CONFIG.CAMERA.MODE none
+```
+The second one is the control: same boxes, same budget, no photo (37 k trainable weights against 222 k). The gain of the photo is the difference between the two.
+Test-only controls: `DATA_CONFIG.CAMERA.MODE none` or `wrong`, `MODEL.FUSION.SHIFT_PX "[100, 0]"`. Batch size, learning rate and run time are untested guesses.
+`fusion_utonia_small_dinov3s` is the older version with the live sonar network; do not train it on the train split, for the reason above.
 
 ## Known weak points
 - **Calibration is approximate.** Since 2027-01-01 we use the uScenes file `extrinsics_uscenes_sessions_cal-v2.yaml` (status "draft"): the physical camera offset plus
@@ -43,7 +56,5 @@ Use the sonar checkpoint and the fusion run with the same seed. Batch size, lear
   Its rotations were fitted on Diver3D box pairs; the file does not say whether val and test scenes were left out. With the rotation fitted on train scenes only the val error is 74 px,
   so the effect on a val score should be small, but say it when reporting.
 - In some frames the photo box and the sonar box belong to different divers (seen in val scene_0080), so a large error there is not the calibration.
-- The sonar model is much better on its own training frames than on new ones, so its training proposals are too good. Fusion could learn to trust sonar always.
-  Compare recall and scores on train and val before training; if they differ a lot, jitter the proposals or make them with a model that did not see those scenes.
 - Copy-paste must stay off here: pasted divers are not in the photo.
 - A diver that the sonar never proposes cannot be found by this design.

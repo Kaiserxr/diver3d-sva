@@ -1,6 +1,6 @@
 """Second stage: every diver the sonar proposes looks at its own part of the photo (docs/FUSION.md).
 
-    1. query     sonar feature read at the proposal's centre (128 numbers) + the box itself + its score
+    1. query     the box itself + its score, and with a live sonar model its feature at the box centre (128 numbers)
     2. window    the box projected into the photo with the calibration of its recording session, widened by MARGIN_PX
     3. look      cross-attention from the query to all DINOv3 patches. Patches far from the window count less
                  (soft Gaussian, as TransFusion's SMCA), so a wrong calibration shifts the focus but blinds nothing
@@ -46,6 +46,7 @@ class ProposalImageFusion(nn.Module):
         self.use_photo = bool(model_cfg.get('USE_PHOTO', True))  # False: the sonar-only control with the same refine head
         self.register_buffer('pc_range', torch.tensor(point_cloud_range, dtype=torch.float32), persistent=False)
 
+        self.has_grid = input_channels > 0                       # False: ready-made boxes, no sonar features
         self.query = mlp(input_channels + 3 + 3 + 9 + 1, d, d)
         if self.use_photo:
             self.image_encoder = DINOv3Encoder(model_cfg.IMAGE_ENCODER)
@@ -104,12 +105,12 @@ class ProposalImageFusion(nn.Module):
     # ------------------------------------------------------------- all
     def forward(self, batch_dict):
         dicts = batch_dict['final_box_dicts']
-        grid = batch_dict['spatial_features_3d'].float()
-        box, score, valid = self._pad(dicts, grid.device)
+        box, score, valid = self._pad(dicts, self.pc_range.device)
         ctr, lwh, R = box[..., :3], box[..., 7:10], box[..., 10:19].unflatten(-1, (3, 3))
         logit = torch.logit(score.clamp(1e-4, 1 - 1e-4))
         lo, hi = self.pc_range[:3], self.pc_range[3:]
-        x = self.query(torch.cat([self._read_grid(grid, ctr), (ctr - lo) / (hi - lo), lwh.log(), R.flatten(-2), logit[..., None]], -1))
+        sonar = [self._read_grid(batch_dict['spatial_features_3d'].float(), ctr)] if self.has_grid else []
+        x = self.query(torch.cat([*sonar, (ctr - lo) / (hi - lo), lwh.log(), R.flatten(-2), logit[..., None]], -1))
 
         info = {}
         if self.use_photo:

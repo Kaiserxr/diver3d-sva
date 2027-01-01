@@ -8,6 +8,7 @@ from torch.utils.data import get_worker_info
 from ..dataset import DatasetTemplate
 from .camera import PhotoLoader, aug_to_raw
 from .copy_paste import CopyPaste, small_tilt
+from .proposals import Proposals, hold_out_tokens
 from .diver3d_utils import (SO3_COLS, augment_so3_rows, balanced_frame_probs, posture_of, quat_to_rotmat, rotmat_to_quat,
                             so3_box_to_record, so3_gt_row, so3_to_yaw_box, yaw_box_to_record)
 
@@ -36,11 +37,15 @@ class Diver3DDataset(DatasetTemplate):
             with open(self.root_path / 'annotations' / 'test_tokens.txt', encoding='utf-8') as fh:
                 self.tokens = [ln.strip() for ln in fh if ln.strip()]
 
+        # HOLD_OUT: leave one third of the train scenes out of training, see proposals.py
+        hold = self.dataset_cfg.get('HOLD_OUT', 'none')
+        self.tokens = hold_out_tokens(self.tokens, hold, self.split, training)
+
         # every k-th frame, for fast per-epoch checkpoint selection on val
         step = self.dataset_cfg.get('SUBSAMPLE', {}).get(self.mode, 1)
         self.tokens = self.tokens[::step]
         if self.logger is not None:
-            self.logger.info(f'Diver3D {self.split} ({self.mode}): {len(self.tokens)} frames')
+            self.logger.info(f'Diver3D {self.split} ({self.mode}): {len(self.tokens)} frames, group held out: {hold}')
 
         # BALANCE_POSTURE: an epoch has as many frames as before, but they are drawn at random so that upright,
         # tilted and flat divers are shown equally often (train has 23 / 16 / 61 %). Training only.
@@ -73,6 +78,11 @@ class Diver3DDataset(DatasetTemplate):
             assert self.paste is None, 'CAMERA and COPY_PASTE exclude each other: pasted divers are not in the photo'
             if self.logger is not None:
                 self.logger.info(f'CAMERA: mode {self.photos.mode}, {len(self.photos.scenes)} photo scenes, drop {self.photos.drop}')
+
+        # PROPOSALS: boxes of a sonar model, made beforehand (see proposals.py)
+        pr = self.dataset_cfg.get('PROPOSALS', None)
+        self.proposals = Proposals(pr[self.mode], self.tokens) if pr is not None else None
+        assert self.proposals is None or self.photos is not None, 'PROPOSALS needs CAMERA (MODE: none for no photo)'
 
     def _check_so3_augmentations(self):
         """augment_so3_rows only knows: mirror along x, then yaw rotation, then translation."""
@@ -141,6 +151,8 @@ class Diver3DDataset(DatasetTemplate):
             out['aug_to_raw'] = aug_to_raw(bool(out.get('flip_x', False)), float(out.get('noise_rot', 0.0)), out.get('noise_translate', np.zeros(3)))
             out['photo'], out['photo_ok'] = self.photos(out['frame_id'], self.tokens, self._rng())
             out['sonar_to_camera'] = self.photos.calib[out['frame_id'].split('/')[0]]     # an unknown scene is an error, never a guess
+            if self.proposals is not None:
+                out['proposals'] = self.proposals(out['frame_id'], np.linalg.inv(out['aug_to_raw'].astype(np.float64)))
         if self.so3 and 'gt_boxes' in out:
             # pop, so a frame that prepare_data replaced (through another __getitem__) is not augmented twice
             augment_so3_rows(out['gt_boxes'], flip=bool(out.pop('flip_x', False)), rot=float(out.pop('noise_rot', 0.0)))
