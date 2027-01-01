@@ -52,6 +52,7 @@ if a.fake_encoder:
 
         def forward(self, d):
             d['voxel_features'] = torch.relu(self.lin(d['voxel_features'][:, -4:]))
+            d['voxel_features'] = d['voxel_features'] + 1e-3 * torch.randn_like(d['voxel_features'])     # not repeatable, like Utonia
             return d
     backbones_3d.__all__['SonataBackbone'] = FakeEncoder
 
@@ -199,13 +200,23 @@ print('     ', {k: round(v, 3) for k, v in tb.items()})
 # ---- 5. without a photo nothing of the image can get through
 model.eval()
 with torch.no_grad():
-    blind = {**B, 'photo_ok': torch.zeros_like(B['photo_ok'])}
-    o1, _ = model(dict(blind))
-    o2, _ = model({**blind, 'photo': torch.randint(0, 255, B['photo'].shape, device=dev).float()})
-    o3, _ = model(dict(B))
+    # The sonar part runs once and its output is reused: Utonia shuffles its point order at random in every forward
+    # pass, also in test mode, so two runs of the whole model differ a little even with the same photo.
+    S = dict(B)
+    for m in model.module_list:
+        S = m(S)
+    S2 = dict(B)
+    for m in model.module_list:
+        S2 = m(S2)
+    print(f'      sonar grid, largest difference between two identical runs: {(S["spatial_features_3d"] - S2["spatial_features_3d"]).abs().max().item():.2g}')
+    other = torch.randint(0, 255, B['photo'].shape, device=dev).float()
+    fuse = lambda **kw: model.fusion({**S, **kw})['final_box_dicts']
+    no = torch.zeros_like(B['photo_ok'])
+    o1, o2, o3, o4 = fuse(photo_ok=no), fuse(photo_ok=no, photo=other), fuse(), fuse()
 eq = lambda x, y: max((p['pred_boxes'] - q['pred_boxes']).abs().max().item() + (p['pred_scores'] - q['pred_scores']).abs().max().item() for p, q in zip(x, y))
-check('no photo: the output does not depend on the image', eq(o1, o2) == 0)
-check('with a photo: the output does', eq(o1, o3) > 0)
+check('same input twice: the fusion part gives the same output', eq(o3, o4) == 0, f'difference {eq(o3, o4):.2g}')
+check('no photo: the output does not depend on the image', eq(o1, o2) == 0, f'difference {eq(o1, o2):.2g}')
+check('with a photo: the output does', eq(o1, o3) > 0, f'difference {eq(o1, o3):.2g}')
 empty = batch([{**items[0], 'gt_boxes': items[0]['gt_boxes'][:0]}])
 h2.remove()
 model.train()
