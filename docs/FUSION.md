@@ -49,7 +49,7 @@ The second one is the control: same boxes, same budget, no photo (37 k trainable
 Test-only controls: `DATA_CONFIG.CAMERA.MODE none` or `wrong`, `MODEL.FUSION.SHIFT_PX "[100, 0]"`. Batch size, learning rate and run time are untested guesses.
 `fusion_utonia_small_dinov3s` is the older version with the live sonar network; do not train it on the train split, for the reason above.
 
-## Second round (2027-01-02, not run yet)
+## Second round (2027-01-02)
 ```
 tmux new -s fuse2
 bash scripts/queue_fusion2.sh          # everything below, one table at the end
@@ -66,6 +66,16 @@ the given boxes are shaken by 5% in training; dropout 0.1; LR 1e-4 instead of 5e
 sonar gave it) to see which part does the damage. The last epoch is used, not the best one on val.
 
 **3. Does it use the photo?** Same model without a photo (trained), and with a photo of another scene (test only). The real photo must beat both.
+
+**First result (no training, sonar only, all 8,037 val frames):** SDS 0.663 as given, 0.689 with point counts, **0.719 with earlier frames too** (AP3D@0.35 0.643 / 0.698 / 0.742).
+With later frames as well: 0.722. All numbers were chosen on the held-out train boxes.
+
+## Third round (2027-01-02, `scripts/queue_fusion3.sh`)
+Two changes to v2 (config `fusion_boxes_dinov3s_v3`):
+1. **Order.** The sonar boxes first go through the earlier-frames step, on train and on val, and the photo stage corrects the result. So its gain adds to the 0.719.
+2. **Diver map.** DINOv3 is a general model; nothing in v1 / v2 told it what a diver is, except through the few numbers of each box. A small head on the frozen patches now learns
+   "is there a diver in this patch?" from every labelled diver projected into the photo, also those the sonar missed. Patches within 60 px around a label are not counted, because the
+   calibration is about 50 px off. Each box gets three numbers from the map: average in its window, best patch, and how much it stands out from the rest of the photo.
 
 ## Known weak points
 - **Calibration is approximate.** Since 2027-01-01 we use the uScenes file `extrinsics_uscenes_sessions_cal-v2.yaml` (status "draft"): the physical camera offset plus

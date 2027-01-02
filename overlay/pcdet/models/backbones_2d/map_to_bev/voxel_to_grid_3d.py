@@ -15,7 +15,9 @@ Reads, in this order:
 Writes spatial_features_3d. Encoders must not have downsampled the grid (asserted).
 
 Config keys: NUM_FEATURES: C, the encoder's output channels
+             HISTORY: {FRAMES: 5, CHANNELS: 64}: add the side branch of fusion/sonar_history.py (the only weights here)
 """
+import torch
 import torch.nn as nn
 
 
@@ -24,7 +26,13 @@ class VoxelToGrid3D(nn.Module):
         super().__init__()
         self.model_cfg = model_cfg
         self.shape = tuple(int(v) for v in grid_size[::-1])       # (Z, Y, X)
-        self.num_bev_features = model_cfg.NUM_FEATURES             # name OpenPCDet uses for the head's input
+        self.encoder_channels = self.num_bev_features = model_cfg.NUM_FEATURES    # name OpenPCDet uses for the head's input
+        h = model_cfg.get('HISTORY', None)
+        self.history = None
+        if h is not None:
+            from ...fusion.sonar_history import SonarHistory
+            self.history = SonarHistory(h.FRAMES, h.CHANNELS)
+            self.num_bev_features += h.CHANNELS
 
     def forward(self, batch_dict, **kwargs):
         if 'spatial_features_3d' in batch_dict:
@@ -49,6 +57,9 @@ class VoxelToGrid3D(nn.Module):
             else:
                 grid[flat] = feats
             grid = grid.view(B, Z, Y, X, -1).permute(0, 4, 1, 2, 3).contiguous()
-        assert grid.shape[1] == self.num_bev_features, (grid.shape, self.num_bev_features)
-        batch_dict['spatial_features_3d'] = grid.float()
+        assert grid.shape[1] == self.encoder_channels, (grid.shape, self.encoder_channels)
+        grid = grid.float()
+        if self.history is not None:
+            grid = torch.cat([grid, self.history(batch_dict.pop('raw_grid'))], 1)
+        batch_dict['spatial_features_3d'] = grid
         return batch_dict

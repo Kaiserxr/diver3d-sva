@@ -142,6 +142,20 @@ def improve(boxes, p, mode, only=None):
     return {t: np.array(sorted(b, key=lambda x: -x[15])).reshape(-1, 17) for t, b in out.items()}
 
 
+def write_boxes(path, boxes):
+    """Submission format, as queue_folds.sh writes it."""
+    def q(R):
+        R = R.reshape(3, 3)
+        K = np.array([[R[0, 0] + R[1, 1] + R[2, 2], 0, 0, 0], [R[2, 1] - R[1, 2], R[0, 0] - R[1, 1] - R[2, 2], 0, 0],
+                      [R[0, 2] - R[2, 0], R[1, 0] + R[0, 1], R[1, 1] - R[0, 0] - R[2, 2], 0],
+                      [R[1, 0] - R[0, 1], R[2, 0] + R[0, 2], R[2, 1] + R[1, 2], R[2, 2] - R[0, 0] - R[1, 1]]]) / 3
+        v = np.linalg.eigh(K, UPLO='L')[1][:, -1]                                # (w, x, y, z)
+        return (v if v[0] >= 0 else -v).tolist()
+    out = {t: [{'center': x[:3].tolist(), 'dimensions': x[3:6].tolist(), 'quaternion': q(x[6:15]), 'score': float(min(max(x[15], 0), 1))} for x in b] for t, b in boxes.items()}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    json.dump({'results': out}, open(path, 'w', encoding='utf-8'))
+
+
 def score(data, gt, boxes, step, bev=True):
     sys.path.insert(0, f'{data}/tools')
     import diver3d_eval as E
@@ -192,6 +206,8 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 1))
     ap.add_argument('--rounds', type=int, default=2)
+    ap.add_argument('--write', help='also write DIR/train.json and DIR/val.json: the boxes after "past", from --train and the first val file, as input for the photo stage')
+    ap.add_argument('--only-given', action='store_true', help='just score the files as they are')
     ap.add_argument('val', nargs='+', metavar='NAME=FILE')
     a = ap.parse_args()
     out = Path(a.out)
@@ -225,13 +241,17 @@ def main():
         print(f'  {m}: ' + ' '.join(f'{k}={v}' for k, v in P[m].items() if v != START[k] or k == 'n0'))
 
     gt = json.load(open(f'{a.data}/annotations/gt_val.json', encoding='utf-8'))['results']
+    if a.write:
+        write_boxes(Path(a.write) / 'train.json', improve(load(a.train), P['past'], 'past'))
+        write_boxes(Path(a.write) / 'val.json', improve(load(a.val[0].split('=', 1)[1]), P['past'], 'past'))
+        print(f'boxes after "past" written to {a.write}')
     rows, jobs = [], []
     with ProcessPoolExecutor(a.jobs) as ex:
         for spec in a.val:
             name, path = spec.split('=', 1)
             b = load(path)
             assert set(b) == set(gt), f'{path}: {len(b)} frames, but all {len(gt)} val frames are needed (DATA_CONFIG.SUBSAMPLE.test 1)'
-            for mode in ('as given', 'points', 'past', 'offline'):
+            for mode in ('as given', 'points', 'past', 'offline')[:1 if a.only_given else 4]:
                 new = b if mode == 'as given' else improve(b, P[mode], mode)
                 if mode != 'as given':
                     np.savez_compressed(out / f'{name}_{mode}.npz', **{t.replace('/', '_'): x[:, :16].astype(np.float32) for t, x in new.items() if len(x)})

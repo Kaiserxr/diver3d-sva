@@ -57,6 +57,7 @@ class CopyPaste:
         self.lo, self.hi = np.array(pc_range[:3], float), np.array(pc_range[3:], float)
         src = [(t, b) for t in tokens for b in gt[t]]
         self.src = [t for t, _ in src]
+        self.gt, self.iid = gt, [b.get('instance_id') for _, b in src]
         self.c = np.array([b['center'] for _, b in src], float)
         self.d = np.array([b['dimensions'] for _, b in src], float)
         self.R = np.array([quat_to_rotmat(b['quaternion']) for _, b in src])
@@ -78,7 +79,30 @@ class CopyPaste:
             (c > self.lo + [0.6, 0.5, 0.4]).all() and (c < self.hi - [0.6, 0.5, 0.4]).all()
         return (k, c, Rg @ self.R[k], s) if ok else None
 
-    def paste_one(self, pts, C, D, R, rng, tries=20):
+    def _paste_past(self, past, k, c, Rn, s, rng):
+        """The same diver in the earlier frames of its own recording, moved exactly as in the current frame, so its motion is real.
+        past: [(frames back, points)], changed in place. Not there earlier: nothing is pasted in that frame."""
+        Rg = Rn @ self.R[k].T
+        scene, frame = self.src[k].split('/')
+        for n, (back, pts) in enumerate(past):
+            t = f'{scene}/{max(int(frame) - back, 0):06d}'
+            old = [b for b in self.gt.get(t, []) if b.get('instance_id') == self.iid[k]]
+            if self.iid[k] is None or not old:
+                continue
+            src = self.read(t)
+            src = src[in_box(src[:, :3], np.array(old[0]['center'], float), np.array(old[0]['dimensions'], float), quat_to_rotmat(old[0]['quaternion']))]
+            if s > 1:
+                src = src[rng.random(len(src)) < s ** -2]
+            if len(src) < 10:
+                continue
+            new = src.copy()
+            new[:, :3] = (src[:, :3].astype(np.float64) - self.c[k]) @ Rg.T + c
+            nb, ne, nr = polar(new[:, :3])
+            pb, pe, pr = polar(pts[:, :3])
+            gone = (pr > nr.min() - 0.2) & (pb > nb.min() - 0.5) & (pb < nb.max() + 0.5) & (pe > ne.min() - 0.5) & (pe < ne.max() + 0.5)
+            past[n] = (back, np.concatenate([pts[~gone], new]))
+
+    def paste_one(self, pts, C, D, R, rng, tries=20, past=None):
         for _ in range(tries):
             cand = self._candidate(rng)
             if cand is None:
@@ -113,12 +137,14 @@ class CopyPaste:
             new = src.copy()
             new[:, :3] = xyz
             pts = np.concatenate([pts[~gone], new])
+            if past:
+                self._paste_past(past, k, c, Rn, s, rng)
             return pts, np.vstack([C, c]), np.vstack([D, self.d[k]]), np.concatenate([R, Rn[None]])
         return pts, C, D, R
 
-    def __call__(self, pts, C, D, R, rng):
+    def __call__(self, pts, C, D, R, rng, past=None):
         for _ in range(int(rng.integers(1, self.max_divers + 1)) - len(C)):
-            pts, C, D, R = self.paste_one(pts, C, D, R, rng)
+            pts, C, D, R = self.paste_one(pts, C, D, R, rng, past=past)
         return pts, C, D, R
 
 

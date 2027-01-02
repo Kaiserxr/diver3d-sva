@@ -8,6 +8,7 @@
 #   tmux new -s folds
 #   conda activate sva && cd ~/projects/diver3d-sva && bash scripts/queue_folds.sh
 #
+# Other boxes from the same models, e.g. with lower scores:  CUT=0.01 BOXDIR=fusion_boxes_c01 bash scripts/queue_folds.sh
 # Interrupted? Run the same command again: finished parts are skipped, a half-finished run resumes.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
@@ -15,7 +16,9 @@ REPO="$PWD"; mkdir -p logs
 exec > >(tee -a "logs/queue_folds__$(date +%Y%m%d-%H%M%S).log") 2>&1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 C=h3d_utonia_small_pre_lr2e-4_aug_ema_rot6d_paste
-SEED="${SEED:-666}"; CUT=0.05; MIN_FREE_GB="${MIN_FREE_GB:-4}"
+SEED="${SEED:-666}"; CUT="${CUT:-0.05}"; BOXDIR="${BOXDIR:-fusion_boxes}"; MIN_FREE_GB="${MIN_FREE_GB:-4}"
+EVAL=fusion; [[ "$BOXDIR" == fusion_boxes ]] || EVAL="$BOXDIR"      # other boxes never overwrite the usual ones
+[[ "$CUT" == 0.05 || "$BOXDIR" != fusion_boxes ]] || { echo "another CUT needs its own BOXDIR"; exit 1; }
 OUT="$REPO/third_party/OpenPCDet/output/diver3d_models/$C"
 DATA="$REPO/third_party/OpenPCDet/data"
 
@@ -30,12 +33,12 @@ pgrep -f 'python (train|test)\.py' > /dev/null && stop "another run is using the
 # boxes <tag> <name> <--set values ...>   writes $OUT/<tag>/eval/epoch_12/<split>/fusion_<name>/...; prints nothing if it was done
 boxes() {
     local tag="$1" name="$2" split="$3" hold="$4"
-    FILE="$OUT/$tag/eval/epoch_12/$split/fusion_$name/final_result/data/diver3d_${split}_pred.json"
-    local log="$REPO/logs/folds__${tag}__$name.log"
+    FILE="$OUT/$tag/eval/epoch_12/$split/${EVAL}_$name/final_result/data/diver3d_${split}_pred.json"
+    local log="$REPO/logs/folds__${tag}__${EVAL}_$name.log"
     if [[ -s "$FILE" && -f "$FILE.ok" ]]; then say "already done: boxes $name"; return; fi
     say "writing boxes $name with $tag"
     (cd third_party/OpenPCDet/tools && python test.py --cfg_file "cfgs/diver3d_models/$C.yaml" --extra_tag "$tag" \
-        --ckpt "$OUT/$tag/ckpt/checkpoint_epoch_12.pth" --eval_tag "fusion_$name" --workers 8 \
+        --ckpt "$OUT/$tag/ckpt/checkpoint_epoch_12.pth" --eval_tag "${EVAL}_$name" --workers 8 \
         --set DATA_CONFIG.DATA_SPLIT.test "$split" DATA_CONFIG.SUBSAMPLE.test 1 DATA_CONFIG.HOLD_OUT "$hold" \
               MODEL.DENSE_HEAD.POST_PROCESSING.SCORE_THRESH $CUT) > "$log" 2>&1 || { tail -15 "$log"; stop "test.py failed, see $log"; }
     [[ -s "$FILE" ]] || stop "no boxes written, see $log"
@@ -54,5 +57,5 @@ for g in A B C; do
     boxes "$tag" "$g" train "$g"; FILES+=("$FILE")
 done
 say "collecting the boxes"
-python scripts/make_fusion_boxes.py --data "$DATA/diver3d" --out "$DATA/fusion_boxes" --groups "${FILES[@]}" --val "$VAL" || stop "collecting failed"
-say "ALL DONE: $DATA/fusion_boxes/train.json and val.json"
+python scripts/make_fusion_boxes.py --data "$DATA/diver3d" --out "$DATA/$BOXDIR" --groups "${FILES[@]}" --val "$VAL" || stop "collecting failed"
+say "ALL DONE: $DATA/$BOXDIR/train.json and val.json"

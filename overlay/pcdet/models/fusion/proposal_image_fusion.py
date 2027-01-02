@@ -58,7 +58,11 @@ class ProposalImageFusion(nn.Module):
             self.image_encoder = DINOv3Encoder(model_cfg.IMAGE_ENCODER)
             self.image_in = nn.Sequential(nn.Linear(self.image_encoder.dim, d), nn.LayerNorm(d))
             self.q, self.k, self.v = nn.Linear(d, d), nn.Linear(d, d), nn.Linear(d, d)
-            self.look_out = mlp(d + 2 * self.heads, d, d)        # + where each head looked, relative to the window
+            # DIVER_MAP: WEIGHT > 0: also learn, for every patch, "is there a diver here?". Taught by ALL labelled divers projected into the
+            # photo, also those the sonar missed. DINOv3 is a general model, so this is the only part that knows divers
+            self.map_weight = float(model_cfg.get('DIVER_MAP', 0.0))
+            self.diver_map = mlp(self.image_encoder.dim, 64, 1) if self.map_weight > 0 else None
+            self.look_out = mlp(d + 2 * self.heads + (3 if self.map_weight > 0 else 0), d, d)        # + where each head looked, relative to the window
             self.gate = mlp(2 * d + 1, d, d)
             nn.init.zeros_(self.gate[-1].weight)
             nn.init.constant_(self.gate[-1].bias, model_cfg.get('GATE_INIT', -2.0))      # sigmoid(-2) = 0.12
@@ -120,7 +124,15 @@ class ProposalImageFusion(nn.Module):
         a = att.view(B, self.heads, Q, h, w)
         at_u = torch.einsum('bnqw,bqw->bqn', a.sum(3), du) * mirrored[:, None, None]     # mirrored scene: left = right
         at_v = torch.einsum('bnqh,bqh->bqn', a.sum(4), dv)
-        return self.look_out(torch.cat([seen, at_u, at_v], -1)), att
+        extra = []
+        if self.diver_map is not None:
+            m = self.diver_map(feats.flatten(1, 2))[..., 0]                         # (B, hw) logits
+            self.map_logits = m.view(B, h, w)
+            m = m.detach()                                                          # only the labels teach the map
+            in_window = (bias.exp() * m[:, None]).sum(-1) / bias.exp().sum(-1).clamp(min=1e-6)
+            best = (m[:, None] + bias).amax(-1)
+            extra = [torch.stack([in_window, best, in_window - m.mean(-1, keepdim=True)], -1) / 5]
+        return self.look_out(torch.cat([seen, at_u, at_v, *extra], -1)), att
 
     # ------------------------------------------------------------- all
     def forward(self, batch_dict):
@@ -158,6 +170,8 @@ class ProposalImageFusion(nn.Module):
         self.ret = {'box': box, 'valid': valid, 'logit': new_logit, 'reg': r[..., 1:], **info}
         if self.training:
             self.ret['gt_boxes'] = batch_dict['gt_boxes']
+            if self.use_photo and self.diver_map is not None:
+                self.ret['map_loss'] = self._map_loss(batch_dict)
         else:
             batch_dict['final_box_dicts'] = self._decode(dicts)
         batch_dict['fusion_info'] = {k: v.detach() for k, v in info.items()}
@@ -212,6 +226,33 @@ class ProposalImageFusion(nn.Module):
                 reg[b, k] = torch.cat([(R[i].T @ (gc[j] - c[i])) / s[i], (gs[j] / s[i]).log(), turn[:, 2], turn[:, 0]])
         return score, reg, pos
 
+    def _map_loss(self, batch_dict):
+        """Patches inside a projected label: diver. Patches within MARGIN_PX around it: not counted (the calibration is ~50 px off). Rest: not a diver.
+        Divers and background weigh the same."""
+        g = batch_dict['gt_boxes'].float()
+        m = self.map_logits
+        on = batch_dict['photo_ok'].view(-1) > 0
+        if not on.any():
+            return m.sum() * 0
+        real = g[..., 3] > 0
+        lwh = torch.where(real[..., None], g[..., 9:12], torch.ones_like(g[..., 9:12]))
+        six = torch.where(real[..., None], g[..., 12:18], self.no_turn.expand_as(g[..., 12:18]))
+        win, visible = boxes_to_photo(g[..., :3], lwh, rot6d_to_matrix(six), batch_dict['aug_to_raw'].float(), batch_dict['sonar_to_camera'].float())
+        real = real & visible
+        p = self.image_encoder.patch
+        u = (torch.arange(m.shape[2], device=m.device) + .5) * p
+        v = (torch.arange(m.shape[1], device=m.device) + .5) * p
+
+        def covered(margin):
+            a = (u - win[..., :1]).abs() <= win[..., 2:3] + margin                  # (B, M, w)
+            b = (v - win[..., 1:2]).abs() <= win[..., 3:4] + margin
+            return (a[:, :, None] & b[..., None] & real[..., None, None]).any(1)   # (B, h, w)
+        yes, near = covered(0), covered(self.margin)
+        on = on[:, None, None]
+        loss = F.binary_cross_entropy_with_logits(m, yes.float(), reduction='none')
+        mean = lambda w: (loss * w).sum() / w.sum().clamp(min=1)
+        return (mean(yes & on) + mean(~near & on)) / 2
+
     def get_loss(self):
         t = self.ret
         score, reg, pos = self._targets()
@@ -222,6 +263,9 @@ class ProposalImageFusion(nn.Module):
         loss = cls * self.cfg.get('CLS_WEIGHT', 1.0) + box * self.cfg.get('REG_WEIGHT', 1.0)
         tb = {'fusion_loss': loss.item(), 'fusion_cls': cls.item(), 'fusion_reg': box.item(),
               'proposals': float(n), 'matched': float(pos.sum())}
+        if 'map_loss' in t:
+            loss = loss + self.map_weight * t['map_loss']
+            tb['diver_map'] = t['map_loss'].item()
         if 'gate' in t and t['photo_used'].any():
             tb['gate_mean'] = t['gate'][t['photo_used']].mean().item()
         return loss, tb

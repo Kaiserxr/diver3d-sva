@@ -71,6 +71,12 @@ class Diver3DDataset(DatasetTemplate):
                 self.logger.info(f'COPY_PASTE: {len(self.paste.src)} source divers (upright / tilted / flat '
                                  f'{[len(i) for i in self.paste.by_posture]}), 1-{cp.MAX_DIVERS} divers per frame, tilt +-{cp.TILT_DEG} deg')
 
+        # HISTORY: {BACK: [1, 2, 3, 4]}: earlier frames of the same recording, marked by the 5th number of each point (0 = now)
+        h = self.dataset_cfg.get('HISTORY', None)
+        self.back = [int(b) for b in h.BACK] if h is not None else []
+        assert not self.back or (min(self.back) > 0 and list(self.src_features) == ['x', 'y', 'z', 'intensity', 'timestamp']), \
+            'HISTORY looks back only, and needs timestamp in POINT_FEATURE_ENCODING'
+
         # CAMERA: also load the photo taken with each sonar frame (research only, see camera.py)
         cam = self.dataset_cfg.get('CAMERA', None)
         self.photos = PhotoLoader(cam, training) if cam is not None else None
@@ -107,12 +113,25 @@ class Diver3DDataset(DatasetTemplate):
             self._draw_rng = np.random.default_rng(np.random.randint(2 ** 31) if info is None else info.seed)
         return self._draw_rng
 
-    def _paste(self, points, boxes):
+    def get_past(self, token):
+        """[(frames back, points)]; before the start of a recording its first frame is used."""
+        scene, frame = token.split('/')
+        return [(b, self.get_points(f'{scene}/{max(int(frame) - b, 0):06d}')) for b in self.back]
+
+    @staticmethod
+    def stack(points, past):
+        for n, (_, p) in enumerate(past):
+            p[:, 4] = n + 1
+        return np.concatenate([points, *(p for _, p in past)]) if past else points
+
+    def _paste(self, points, boxes, past=()):
         """Copy-paste and tilt on the raw labels -> points, [(centre, dimensions, quaternion)]."""
         C = np.array([b['center'] for b in boxes], float).reshape(-1, 3)
         D = np.array([b['dimensions'] for b in boxes], float).reshape(-1, 3)
         R = np.array([quat_to_rotmat(b['quaternion']) for b in boxes]).reshape(-1, 3, 3)
-        points, C, D, R = self.paste(points, C, D, R, self._rng())
+        past = list(past)
+        points, C, D, R = self.paste(points, C, D, R, self._rng(), past=past)
+        points = self.stack(points, past)
         points, C, R = small_tilt(points, C, R, self._rng(), self.tilt_deg)
         return points, [(c, d, rotmat_to_quat(r)) for c, d, r in zip(C, D, R)]
 
@@ -136,12 +155,14 @@ class Diver3DDataset(DatasetTemplate):
         if self.frame_cdf is not None:
             index = self._draw_frame()
         token = self.tokens[index]
-        input_dict = {'points': self.get_points(token), 'frame_id': token}
+        input_dict, past = {'points': self.get_points(token), 'frame_id': token}, self.get_past(token)
+        if self.paste is None or self.gt is None:
+            input_dict['points'] = self.stack(input_dict['points'], past)
         if self.gt is not None:
             make = so3_gt_row if self.so3 else so3_to_yaw_box
             labels = [(b['center'], b['dimensions'], b['quaternion']) for b in self.gt[token]]
             if self.paste is not None:
-                input_dict['points'], labels = self._paste(input_dict['points'], self.gt[token])
+                input_dict['points'], labels = self._paste(input_dict['points'], self.gt[token], past)
             boxes = [make(*b) for b in labels]
             input_dict['gt_boxes'] = np.array(boxes, dtype=np.float32).reshape(-1, SO3_COLS if self.so3 else 7)
             input_dict['gt_names'] = np.array([self.class_names[0]] * len(boxes))

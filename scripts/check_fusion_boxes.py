@@ -136,6 +136,7 @@ with torch.no_grad():
     other, no = torch.randint(0, 255, B['photo'].shape, device=dev).float(), torch.zeros_like(B['photo_ok'])
 opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], 2e-3)
 frozen = {k: v.clone() for k, v in model.state_dict().items() if 'image_encoder' in k}
+model.fusion.noise, model.fusion.drop.p = 0.0, 0.0                 # memorising needs fixed targets: shaken boxes change them every step
 model.train()
 loss = []
 for _ in range(6):
@@ -187,5 +188,23 @@ check('shaken boxes are valid boxes', (R @ R.transpose(1, 2) - torch.eye(3, devi
 ret, _, _ = v2.train()(dict(B))
 ret['loss'].backward()
 check('v2 without a photo trains', torch.isfinite(ret['loss']).item() and v2.fusion.refine[-1].weight.grad[0].abs().sum() > 0 and v2.fusion.refine[-1].weight.grad[1:].abs().sum() == 0)
+# ---- 5. the diver map (v3 config)
+c = copy.deepcopy(cfg.MODEL)
+c.FUSION.update({'DIVER_MAP': 0.5, 'QUERY_POSITION': 'range', 'BOX_NOISE': 0.05, 'DROPOUT': 0.1})
+v3 = build_network(c, 1, train).to(dev).train()
+B = batch([items[0], items[2]])
+loss = []
+opt = torch.optim.Adam([p for p in v3.parameters() if p.requires_grad], 2e-3)
+for _ in range(8):
+    ret, tb, _ = v3(dict(B))
+    opt.zero_grad()
+    ret['loss'].backward()
+    opt.step()
+    loss.append(tb['diver_map'])
+check('diver map learns on 2 frames', loss[-1] < loss[0] * 0.95, f'{loss[0]:.3f} -> {loss[-1]:.3f} (memorising: not a result)')
+nog = [k for k, p in v3.named_parameters() if p.requires_grad and (p.grad is None or p.grad.abs().sum() == 0)]
+check('v3: every trainable weight gets a gradient', not nog, str(nog[:4]))
+ret, tb, _ = v3({**B, 'photo_ok': torch.zeros_like(B['photo_ok'])})
+check('no photo: the map is not trained', tb['diver_map'] == 0 and torch.isfinite(ret['loss']).item())
 print('\nALL PASSED' if ok_all else '\nSOMETHING FAILED')
 sys.exit(not ok_all)

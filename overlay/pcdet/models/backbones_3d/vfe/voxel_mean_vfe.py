@@ -24,7 +24,10 @@ frame, vs ~1,600 voxels), so each point is a token. PTv3 still needs integer gri
 space-filling-curve ordering; 1 cm is the closest it gets to "no grid". Also writes
 token_head_coords (each token's cell on the head grid) and token_voxel_size.
 
-Config keys: NORMALIZE_XYZ (True), EMBED_DIM (0), TOKEN_SIZE (None = the head's voxel size)
+Earlier frames (HISTORY_FRAMES: 5 = now + 4 earlier, with DATA_CONFIG.HISTORY): points then carry a frame index as 5th number. Tokens are
+made from the current frame only, exactly as without history; all frames together become raw_grid for SonarHistory.
+
+Config keys: NORMALIZE_XYZ (True), EMBED_DIM (0), TOKEN_SIZE (None = the head's voxel size), HISTORY_FRAMES (0)
 """
 import torch
 import torch.nn as nn
@@ -35,7 +38,9 @@ from .vfe_template import VFETemplate
 class VoxelMeanVFE(VFETemplate):
     def __init__(self, model_cfg, num_point_features, voxel_size, grid_size, point_cloud_range, **kwargs):
         super().__init__(model_cfg=model_cfg)
-        self.num_point_features = num_point_features
+        self.frames = int(model_cfg.get('HISTORY_FRAMES', 0))
+        assert num_point_features == (5 if self.frames else 4) or not self.frames, 'HISTORY_FRAMES needs x, y, z, intensity, timestamp'
+        self.num_point_features = 4 if self.frames else num_point_features
         self.normalize_xyz = bool(model_cfg.get('NORMALIZE_XYZ', True))
         self.embed_dim = int(model_cfg.get('EMBED_DIM', 0))
         self.register_buffer('voxel_size', torch.tensor(voxel_size, dtype=torch.float32), persistent=False)
@@ -56,6 +61,10 @@ class VoxelMeanVFE(VFETemplate):
 
     def forward(self, batch_dict, **kwargs):
         points = batch_dict['points']                              # (P, 1 + C): batch, x, y, z, ...
+        if self.frames:
+            from ...fusion.sonar_history import raw_cells
+            batch_dict['raw_grid'] = raw_cells(points, self.pc_min, self.voxel_size, self.grid, batch_dict['batch_size'], self.frames)
+            points = points[points[:, 5] == 0]                     # the encoder sees the current frame only
         feats = points[:, 1:1 + self.num_point_features].float()
         size, grid = (self.token_size, self.token_grid) if self.point_tokens else (self.voxel_size, self.grid)
         idx = torch.floor((feats[:, :3] - self.pc_min) / size).long()   # (x, y, z)
