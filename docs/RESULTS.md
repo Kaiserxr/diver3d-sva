@@ -10,7 +10,7 @@ yaw-only boxes. "3 seeds" = 666 / 1234 / 2024, mean ± std (ddof 1). "vs A" = di
 (0.315); `*` = difference larger than both models' seed std. near / far = diver < 2 m / >= 2 m from the
 sonar; centre / off = < 15 / >= 15 deg off the beam axis. h = hours per run on the RTX 5080.
 
-Last updated: 2026-12-26 (6D head + copy-paste, 3 seeds: 0.650+-0.009, best model so far).
+Last updated: 2027-01-02 (first fusion runs, 1 seed; best sonar model is still 6D head + copy-paste, 3 seeds: 0.650+-0.009).
 
 ## Headline
 
@@ -390,6 +390,32 @@ Utonia-small, augmentation + EMA, seed 666, cut-off 0.3; only the box the head p
   draw every epoch, ~9,800 distinct frames per epoch and 15,300 of 15,305 over 12 epochs, most repeated frame
   3.4x per epoch; val and existing configs unchanged. Not tested: a real GPU run. If it helps: SEEDS="1234 2024".
   Small tilt augmentation as APC does is the next idea after this.
+
+### Sonar + camera fusion, box matching, first runs (2027-01-02, branch exp/fusion, docs/FUSION.md there), seed 666
+
+Research only: the challenge forbids the camera images. Ready-made sonar boxes, frozen DINOv3 ViT-S/16, one
+cross-attention layer, 6 epochs, LR 5e-4 (not tuned). Same every-4th-frame val as everywhere.
+
+Boxes from the three held-out sonar models: train AP3D@0.35 0.723, AP3D@0.50 0.385, SDS 0.715 (4202 of 4859 divers
+found), so train is now close to val at 0.35 (it was 0.941), still easier at 0.50.
+
+| epoch | no photo: SDS | AP3D@0.35 | AP3D@0.50 | photo: SDS | AP3D@0.35 | AP3D@0.50 |
+|---|---|---|---|---|---|---|
+| sonar boxes, unchanged | 0.669 | 0.654 | 0.225 | 0.669 | 0.654 | 0.225 |
+| 1 | 0.669 | 0.696 | 0.176 | **0.682** | 0.713 | **0.232** |
+| 2 | 0.673 | 0.706 | 0.200 | 0.681 | **0.729** | 0.215 |
+| 3 | **0.674** | **0.706** | **0.220** | 0.665 | 0.683 | 0.201 |
+| 4 | 0.640 | 0.652 | 0.161 | 0.637 | 0.632 | 0.185 |
+| 5 | 0.615 | 0.594 | 0.133 | 0.598 | 0.557 | 0.160 |
+| 6 | 0.601 | 0.566 | 0.121 | 0.577 | 0.504 | 0.145 |
+
+- No proof yet that the photo helps. Best epoch against best epoch: +0.008 SDS, +0.023 AP3D@0.35, but one seed, and the
+  epoch was picked on val. From epoch 3 on the photo version has the lower SDS and AP3D@0.35.
+- Both versions end below the unchanged sonar boxes: the second stage gets worse on val the longer it trains,
+  also without a photo. Looks like overfitting to the 21 train scenes; the cause is not tested. One suspect: the query
+  holds the absolute position of the box.
+- Most of the AP3D@0.35 gain over the sonar boxes (+0.05 of +0.075) also comes without a photo.
+- Far below the target (top 2 of the challenge: SDS 0.760 / 0.746, on test, so not directly comparable).
 
 ### Sanity checks (memorise 105 training frames, pass = APBEV@0.35 >= 0.8)
 
