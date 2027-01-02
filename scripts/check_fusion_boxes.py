@@ -164,5 +164,28 @@ check('the control without a photo builds and trains, without DINOv3', torch.isf
       f'{sum(p.numel() for p in ctrl.parameters() if p.requires_grad):,} trainable')
 ret, _, _ = model.train()(batch([{**with_miss, 'gt_boxes': with_miss['gt_boxes'][:0]}]))
 check('a frame without divers and without boxes gives a finite loss', torch.isfinite(ret['loss']).item())
+# ---- 4. the options against memorising the train scenes (v2 config)
+c = copy.deepcopy(cfg.MODEL)
+c.FUSION.update({'USE_PHOTO': False, 'QUERY_POSITION': 'range', 'BOX_NOISE': 0.05, 'DROPOUT': 0.1, 'CORRECT': ['score']})
+v2 = build_network(c, 1, dataset(True, MODE='none')).to(dev)
+torch.nn.init.normal_(v2.fusion.refine[-1].weight, std=0.1)                              # as if trained
+with torch.no_grad():
+    o = v2.eval()(dict(B))[0][0]
+    sb, so = p0[p0[:, 15].argsort(descending=True)], o['pred_scores']
+    near = torch.cdist(o['pred_boxes'][:, :3], sb[:, :3]).argmin(1)
+    check('score only: every box stays, scores change', (o['pred_boxes'][:, 7:10] - sb[near, 3:6]).abs().max() < 1e-4 and (so - sb[near, 15]).abs().max() > 1e-4)
+    z = torch.tensor(0.4)
+    Z = torch.tensor([[z.cos(), -z.sin(), 0], [z.sin(), z.cos(), 0], [0, 0, 1.]], device=dev)
+    P2 = B['proposals'].clone()
+    P2[..., :3], P2[..., 6:15] = P2[..., :3] @ Z.T, (Z @ P2[..., 6:15].unflatten(-1, (3, 3))).flatten(-2)
+    o2 = v2({**B, 'proposals': P2})[0][0]
+    check('range query: the same diver at another bearing gets the same score', (o2['pred_scores'] - so).abs().max() < 1e-4)
+box, _, valid = v2.fusion._pad(v2.to_box_dicts(B['proposals']), dev)
+shaken = v2.fusion._shake(box)[valid]
+R = shaken[:, 10:19].view(-1, 3, 3)
+check('shaken boxes are valid boxes', (R @ R.transpose(1, 2) - torch.eye(3, device=dev)).abs().max() < 1e-4 and (shaken[:, 7:10] > 0).all() and 0 < (shaken - box[valid]).abs().max() < 1)
+ret, _, _ = v2.train()(dict(B))
+ret['loss'].backward()
+check('v2 without a photo trains', torch.isfinite(ret['loss']).item() and v2.fusion.refine[-1].weight.grad[0].abs().sum() > 0 and v2.fusion.refine[-1].weight.grad[1:].abs().sum() == 0)
 print('\nALL PASSED' if ok_all else '\nSOMETHING FAILED')
 sys.exit(not ok_all)

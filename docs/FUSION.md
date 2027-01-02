@@ -2,7 +2,7 @@
 
 **Research only.** The MaCVi Diver3D challenge forbids the rig's camera images. Never submit a model from this branch there.
 
-**Status: code and shape checks only. Nothing has been trained; there is no fusion score yet.**
+**Status (2027-01-02): first runs done, 1 seed. No proof yet that the photo helps; both versions got worse the longer they trained. Scores: docs/RESULTS.md on main. Next: "Second round" below.**
 
 ## What it is
 A second stage behind the finished sonar detector (Utonia-small + 6D head + copy-paste, frozen).
@@ -48,6 +48,24 @@ bash scripts/train.sh fusion_boxes_dinov3s nophoto_s666 --num_epochs_to_eval 6 -
 The second one is the control: same boxes, same budget, no photo (37 k trainable weights against 222 k). The gain of the photo is the difference between the two.
 Test-only controls: `DATA_CONFIG.CAMERA.MODE none` or `wrong`, `MODEL.FUSION.SHIFT_PX "[100, 0]"`. Batch size, learning rate and run time are untested guesses.
 `fusion_utonia_small_dinov3s` is the older version with the live sonar network; do not train it on the train split, for the reason above.
+
+## Second round (2027-01-02, not run yet)
+```
+tmux new -s fuse2
+bash scripts/queue_fusion2.sh          # everything below, one table at the end
+```
+**Target.** The challenge's top 2 have SDS 0.760 / 0.746 on test, which we cannot score. On val, APC_TDC reports 0.727 and 0.737 for two single 5-frame models after
+all post-processing (their README; the full six-model system has no published val score, so the val bar is probably a little higher). Compare with those on all val frames.
+
+**1. Points and earlier frames, no training** (`scripts/past_frames.py`). A box with few sonar points loses score; the same diver in earlier frames steadies
+score, size, rotation and height, and bridges short gaps. The numbers are chosen on the held-out train boxes, never on val. `past` only looks back;
+`offline` also looks ahead and must be reported separately. For scale: on APC_TDC's single-frame model, all post-processing (with future frames) gave SDS 0.623 -> 0.696 on test.
+
+**2. Less memorising** (config `fusion_boxes_dinov3s_v2`): the query no longer holds the absolute position, only the distance and the rotation seen from the sonar;
+the given boxes are shaken by 5% in training; dropout 0.1; LR 1e-4 instead of 5e-4; 3 epochs instead of 6. Each version also runs with `CORRECT: score` (the box stays as the
+sonar gave it) to see which part does the damage. The last epoch is used, not the best one on val.
+
+**3. Does it use the photo?** Same model without a photo (trained), and with a photo of another scene (test only). The real photo must beat both.
 
 ## Known weak points
 - **Calibration is approximate.** Since 2027-01-01 we use the uScenes file `extrinsics_uscenes_sessions_cal-v2.yaml` (status "draft"): the physical camera offset plus

@@ -47,7 +47,13 @@ class ProposalImageFusion(nn.Module):
         self.register_buffer('pc_range', torch.tensor(point_cloud_range, dtype=torch.float32), persistent=False)
 
         self.has_grid = input_channels > 0                       # False: ready-made boxes, no sonar features
-        self.query = mlp(input_channels + 3 + 3 + 9 + 1, d, d)
+        # Against memorising the 21 train scenes (first runs got worse every epoch):
+        self.where = model_cfg.get('QUERY_POSITION', 'absolute')             # 'range': only how far the box is, and its rotation seen from the sonar
+        self.noise = float(model_cfg.get('BOX_NOISE', 0.0))                  # training: the given boxes are shaken a little
+        self.parts = list(model_cfg.get('CORRECT', ['score', 'box']))        # what the photo stage may change
+        assert self.where in ('absolute', 'range') and self.parts and set(self.parts) <= {'score', 'box'}
+        self.query = mlp(input_channels + (3 if self.where == 'absolute' else 1) + 3 + 9 + 1, d, d)
+        self.drop = nn.Dropout(model_cfg.get('DROPOUT', 0.0))
         if self.use_photo:
             self.image_encoder = DINOv3Encoder(model_cfg.IMAGE_ENCODER)
             self.image_in = nn.Sequential(nn.Linear(self.image_encoder.dim, d), nn.LayerNorm(d))
@@ -72,6 +78,20 @@ class ProposalImageFusion(nn.Module):
             box[b, :len(top)], score[b, :len(top)], valid[b, :len(top)] = d['pred_boxes'][top].float(), d['pred_scores'][top].float(), True
         box[~valid] = box.new_tensor([0, 0, 0, 1, 1, 1, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1])      # harmless filler
         return box, score, valid
+
+    @staticmethod
+    def _seen_from_sonar(ctr, R):
+        """Rotation relative to the line of sight: the same diver pose looks the same at every bearing."""
+        a = torch.atan2(ctr[..., 1], ctr[..., 0])
+        c, s, o, i = a.cos(), a.sin(), torch.zeros_like(a), torch.ones_like(a)
+        return torch.stack([c, s, o, -s, c, o, o, o, i], -1).unflatten(-1, (3, 3)) @ R
+
+    def _shake(self, box):
+        """Centre by NOISE x size, size by NOISE, rotation by about NOISE rad per axis. The targets are made from the shaken boxes."""
+        ctr, lwh, R = box[..., :3], box[..., 7:10], box[..., 10:19].unflatten(-1, (3, 3))
+        n = lambda like: torch.randn_like(like) * self.noise
+        turn = rot6d_to_matrix(n(ctr.new_zeros(*ctr.shape[:-1], 6)) + self.no_turn)
+        return torch.cat([ctr + (R @ (n(ctr) * lwh)[..., None])[..., 0], box[..., 3:7], lwh * n(lwh).exp(), (R @ turn).flatten(-2)], -1)
 
     def _read_grid(self, grid, xyz):
         """grid (B, C, Z, Y, X), xyz (B, Q, 3) -> (B, Q, C), trilinear."""
@@ -107,10 +127,17 @@ class ProposalImageFusion(nn.Module):
         dicts = batch_dict['final_box_dicts']
         box, score, valid = self._pad(dicts, self.pc_range.device)
         ctr, lwh, R = box[..., :3], box[..., 7:10], box[..., 10:19].unflatten(-1, (3, 3))
+        if self.training and self.noise > 0:
+            box = self._shake(box)
+            ctr, lwh, R = box[..., :3], box[..., 7:10], box[..., 10:19].unflatten(-1, (3, 3))
         logit = torch.logit(score.clamp(1e-4, 1 - 1e-4))
         lo, hi = self.pc_range[:3], self.pc_range[3:]
         sonar = [self._read_grid(batch_dict['spatial_features_3d'].float(), ctr)] if self.has_grid else []
-        x = self.query(torch.cat([*sonar, (ctr - lo) / (hi - lo), lwh.log(), R.flatten(-2), logit[..., None]], -1))
+        if self.where == 'range':
+            place, turn = ctr.norm(dim=-1, keepdim=True) / hi[0], self._seen_from_sonar(ctr, R)
+        else:
+            place, turn = (ctr - lo) / (hi - lo), R
+        x = self.query(torch.cat([*sonar, place, lwh.log(), turn.flatten(-2), logit[..., None]], -1))
 
         info = {}
         if self.use_photo:
@@ -124,7 +151,9 @@ class ProposalImageFusion(nn.Module):
             info = {'gate': g.mean(-1), 'window': window, 'photo_used': on}
             if self.cfg.get('KEEP_ATTENTION', False):
                 info['attention'] = att
-        r = self.refine(x)
+        r = self.refine(self.drop(x))
+        keep = r.new_tensor([float('score' in self.parts)] + [float('box' in self.parts)] * 12)
+        r = r * keep                                                         # a part that is switched off stays as the sonar gave it
         new_logit = logit + r[..., 0]
         self.ret = {'box': box, 'valid': valid, 'logit': new_logit, 'reg': r[..., 1:], **info}
         if self.training:
